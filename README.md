@@ -464,6 +464,21 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 **In short:** claw-code reaches further: more tools, Windows, and far more people using it, so more of it has been tried in practice. Forge goes further on control: per-rule permissions, a record of every decision, and a sandbox that also works on a Mac and protects its own rules. Forge has now run real sessions on Ollama and Claude, and its VS Code extension has run in VS Code; Xcode and a session with a model on Linux still haven't been run for real. Several of Forge's recent fixes (tool-call order, line numbers) were for things claw-code's simpler design never got wrong; see the next table.
 
+### Compared with Free Claude Code
+
+[Free Claude Code](https://github.com/alishahryar1/free-claude-code) (FCC) isn't an agent. It's a router that lets existing agents (Claude Code, Codex, Aider and others) use models from about 60 providers, some with free tiers. This is from its README and code as of 2026-11-30; FCC hasn't been run here.
+
+| | Forge | FCC |
+|---|---|---|
+| What it is | A coding agent | A model router for other agents |
+| Safety | Per-rule policy, audit log, OS sandbox, protected policy and git files | Depends on the agent you run through it |
+| Models | 15 providers | About 60, some free |
+| Where you use it | Terminal, VS Code, gRPC | Terminal, desktop apps, VS Code, JetBrains, browser, Discord and Telegram |
+| License | MIT | AGPL v3 |
+| Community | New, one maintainer | About 74,700 stars |
+
+They work together: with `forge config set provider fcc`, Forge uses FCC's models and keeps its own policy and sandbox. See [Choosing a model](#choosing-a-model) for setup.
+
 ### What has been tested, and how
 
 | Feature | Tests | Run for real |
