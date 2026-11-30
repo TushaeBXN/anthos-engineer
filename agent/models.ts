@@ -41,6 +41,10 @@ interface ProviderInfo {
   keyEnv?: string;
   /** The key is needed only sometimes, e.g. for a local server reached from another computer. */
   keyOptional?: boolean;
+  /** A server on this machine, even if it sends requests on (FCC): forge doctor lists its models and says how to start it. */
+  onThisMachine?: boolean;
+  /** Added to /models to list the model IDs a client should use (FCC: ?view=messages). */
+  modelsQuery?: string;
   /** Shown by `forge providers`. */
   note?: string;
 }
@@ -61,7 +65,10 @@ export const PROVIDERS: Record<string, ProviderInfo> = {
   lmstudio: { weights: "open", runs: "local", baseUrl: "http://localhost:1234/v1", note: "Local, free" },
   // Magnitude (magnitude.dev) spreads large open models across GPU, RAM and SSD. Its key is needed only
   // from another computer; model IDs come from its model list (forge doctor shows them).
-  magnitude: { weights: "open", runs: "local", baseUrl: "http://127.0.0.1:10100/inference/v1", keyEnv: "MAGNITUDE_API_KEY", keyOptional: true, note: "Local, free; big open models on everyday hardware" },
+  // Free Claude Code (github.com/alishahryar1/free-claude-code) runs on this machine but routes each request to
+  // one of many providers, so code leaves the machine: "hosted". Its token is needed only with proxy auth on.
+  fcc: { weights: "unknown", runs: "hosted", onThisMachine: true, baseUrl: "http://127.0.0.1:8082/v1", modelsQuery: "?view=messages", keyEnv: "FCC_API_KEY", keyOptional: true, note: "Free Claude Code: routes to many providers, some free" },
+  magnitude: { weights: "open", runs: "local", onThisMachine: true, baseUrl: "http://127.0.0.1:10100/inference/v1", keyEnv: "MAGNITUDE_API_KEY", keyOptional: true, note: "Local, free; big open models on everyday hardware" },
 };
 
 /** Context window and price per million tokens. Anthropic figures as of 2026-11-03. */
@@ -152,7 +159,7 @@ export async function detectContextWindow(env: Record<string, string | undefined
     return null;
   }
   if (info.contextWindow || !info.baseUrl) return info.contextWindow;
-  if (info.provider === "magnitude") return listedContext(info);
+  if (info.provider === "magnitude" || info.provider === "fcc") return listedContext(info);
   if (info.provider !== "ollama") return info.contextWindow;
   try {
     const res = await fetch(`${info.baseUrl.replace(/\/v1\/?$/, "")}/api/show`, {
@@ -179,17 +186,17 @@ export function chosenProvider(env: Record<string, string | undefined> = process
   return { provider, baseUrl: env["FORGE_BASE_URL"] ?? (own ? saved.baseUrl : undefined) ?? PROVIDERS[provider]?.baseUrl };
 }
 
-/** The context_length a server's model list gives for this model (Magnitude, and OpenRouter's format). */
+/** The window a server's model list gives for this model: context_length (Magnitude, OpenRouter) or contextWindow (FCC). */
 async function listedContext(info: ModelInfo): Promise<number | null> {
   try {
-    const res = await fetch(`${info.baseUrl!.replace(/\/$/, "")}/models`, {
+    const res = await fetch(`${info.baseUrl!.replace(/\/$/, "")}/models${PROVIDERS[info.provider]?.modelsQuery ?? ""}`, {
       headers: info.apiKey ? { authorization: `Bearer ${info.apiKey}` } : {},
       signal: AbortSignal.timeout(3_000),
     });
     if (!res.ok) return null;
-    const list = (await res.json()) as { data?: Array<{ id?: string; context_length?: number; top_provider?: { context_length?: number } }> };
+    const list = (await res.json()) as { data?: Array<{ id?: string; context_length?: number; contextWindow?: number; top_provider?: { context_length?: number } }> };
     const entry = list.data?.find((m) => m.id === info.model);
-    const window = entry?.context_length || entry?.top_provider?.context_length;
+    const window = entry?.context_length || entry?.top_provider?.context_length || entry?.contextWindow;
     if (!window) return null;
     detected.set(`${info.provider}:${info.model}`, window);
     return window;

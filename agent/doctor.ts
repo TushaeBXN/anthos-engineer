@@ -91,12 +91,34 @@ function apiKey(info: ModelInfo): Check {
   return { name: "API key", state: "fail", detail: `${info.keyEnv} is not set`, fix: `export ${info.keyEnv}=...  (in your shell profile; Forge never stores keys in ~/.forgerc)` };
 }
 
+/** The model IDs an OpenAI-compatible server lists, the way clients should name them. */
+async function listIds(info: ModelInfo): Promise<string[]> {
+  const query = PROVIDERS[info.provider]?.modelsQuery;
+  if (!query) {
+    const { default: OpenAI } = await import("openai");
+    const client = new OpenAI({ apiKey: info.apiKey ?? "not-needed", baseURL: info.baseUrl, maxRetries: 0, timeout: 10_000 });
+    return (await client.models.list()).data.map((m) => m.id);
+  }
+  // The SDK can't add a query, so ask directly; errors carry a status like the SDK's.
+  const res = await fetch(`${info.baseUrl!.replace(/\/$/, "")}/models${query}`, {
+    headers: info.apiKey ? { authorization: `Bearer ${info.apiKey}` } : {},
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+  return (((await res.json()) as { data?: Array<{ id?: string }> }).data ?? []).map((m) => m.id ?? "").filter(Boolean);
+}
+
 /** For a chosen local server: the models it has, or that it isn't answering. Null when it isn't a local server. */
 async function localModels(env: Record<string, string | undefined>): Promise<{ provider: string; answered: boolean; text: string } | null> {
   const { provider, baseUrl } = chosenProvider(env);
-  if (PROVIDERS[provider]?.runs !== "local" || !baseUrl) return null;
+  const known = PROVIDERS[provider];
+  if (!(known?.runs === "local" || known?.onThisMachine) || !baseUrl) return null;
+  const key = known.keyEnv ? env[known.keyEnv] : undefined;
   try {
-    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/models`, { signal: AbortSignal.timeout(3_000) });
+    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/models${known.modelsQuery ?? ""}`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      signal: AbortSignal.timeout(3_000),
+    });
     if (!res.ok) return null;
     const ids = ((await res.json()) as { data?: Array<{ id?: string }> }).data?.map((m) => m.id).filter(Boolean) ?? [];
     const text = ids.length > 0
@@ -113,6 +135,7 @@ function startFix(provider: string): string {
   return provider === "ollama" ? "Start Ollama: open the Ollama app, or run ollama serve"
     : provider === "lmstudio" ? "Open LM Studio and start its local server"
     : provider === "magnitude" ? "Start Magnitude: open the Magnitude app, or run magnitude serve"
+    : provider === "fcc" ? "Start FCC: open Free Claude Code, or run fcc-server"
     : "Start the model server";
 }
 
@@ -127,21 +150,20 @@ async function reachable(info: ModelInfo): Promise<Check> {
       await client.models.retrieve(info.model);
       return { name, state: "ok", detail: `${where} answered and knows ${info.model}` };
     }
-    const { default: OpenAI } = await import("openai");
-    const client = new OpenAI({ apiKey: info.apiKey ?? "not-needed", baseURL: info.baseUrl, maxRetries: 0, timeout: 10_000 });
-    const ids = (await client.models.list()).data.map((m) => m.id);
+    const ids = await listIds(info);
     if (ids.some((id) => id === info.model || id === `${info.model}:latest`)) return { name, state: "ok", detail: `${where} answered and has ${info.model}` };
-    // Local servers list everything they have; hosted lists are sometimes incomplete.
+    // Servers on this machine list everything they have; hosted lists are sometimes incomplete.
+    const mine = info.runs === "local" || PROVIDERS[info.provider]?.onThisMachine;
     const has = ids.length > 0 ? ` It has: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}.` : " It has no models yet.";
-    return info.runs === "local"
-      ? { name, state: "fail", detail: `${where} answered, but has no model named ${info.model}.${has}`, fix: info.provider === "ollama" ? `ollama pull ${info.model}  (or ollama list, then forge config set model <name>)` : info.provider === "magnitude" ? "Download the model in the Magnitude app, then forge config set model <id>, using an ID listed above" : "Load the model in the server, or forge config set model <name>" }
+    return mine
+      ? { name, state: "fail", detail: `${where} answered, but has no model named ${info.model}.${has}`, fix: info.provider === "ollama" ? `ollama pull ${info.model}  (or ollama list, then forge config set model <name>)` : info.provider === "magnitude" ? "Download the model in the Magnitude app, then forge config set model <id>, using an ID listed above" : info.provider === "fcc" ? "Add that model's provider in FCC's Admin UI, or forge config set model <id>, using an ID listed above" : "Load the model in the server, or forge config set model <name>" }
       : { name, state: "warn", detail: `${where} answered, but ${info.model} isn't in its model list; check the spelling` };
   } catch (err) {
     const status = (err as { status?: number }).status;
     if (status === 401 || status === 403) return { name, state: "fail", detail: `${where} rejected the key (${status})`, fix: `Check ${info.keyEnv ?? "the key"}` };
     if (status === 404 && info.provider === "anthropic") return { name, state: "fail", detail: `the Anthropic API has no model named ${info.model}`, fix: "forge config set model claude-opus-5-5" };
     if (status !== undefined) return { name, state: "warn", detail: `${where} answered with ${status}; it may not support listing models, so this check couldn't confirm the model` };
-    const fix = info.runs === "local" && PROVIDERS[info.provider] ? startFix(info.provider) : "Check your connection, or forge config set baseUrl <url>";
+    const fix = (info.runs === "local" || PROVIDERS[info.provider]?.onThisMachine) && PROVIDERS[info.provider] ? startFix(info.provider) : "Check your connection, or forge config set baseUrl <url>";
     return { name, state: "fail", detail: `couldn't reach ${where} (${(err as Error).message})`, fix };
   }
 }
