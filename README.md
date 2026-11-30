@@ -438,6 +438,24 @@ Forge started as a one-shot planner and was rebuilt to work like Claude Code: a 
 
 A dash means I haven't confirmed it either way. Claude Code and OpenClaude are far larger projects; Forge's focus is the part they share least: an agent you can govern and audit, running on whatever model you choose.
 
+### Compared with Cloudroom
+
+[Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, Pi, OpenCode) in isolated sandboxes, on your Mac or in its cloud, with live sessions that move between the two. This is from its repository and releases as of 2026-11-30 (desktop app v178); Cloudroom hasn't been run here.
+
+| | Forge | Cloudroom |
+|---|---|---|
+| What it is | Its own coding agent | Runs other agents in sandboxes |
+| Where it runs | Your machine | Your Mac or its cloud |
+| App | Terminal and VS Code | Desktop app for macOS, Linux and Windows |
+| Safety | A policy check on every action, an audit log, an OS sandbox | Isolation per sandbox; no per-action policy found |
+| Models | 15 providers, including free local ones (Ollama, Magnitude) | Whatever each agent uses |
+| Cost | Free | Free tier, then paid plans for cloud use |
+| License | MIT | Apache 2.0 |
+| Releases | 7 so far | 178 desktop releases, often more than one a day |
+| Community | New, one maintainer | About 2,000 stars |
+
+**In short:** Cloudroom leads on reach: a desktop app, cloud sessions, more agents, Windows, and a fast release pace. Forge leads on control (what each action may do, and a record of what happened) and on free local models. As a one-person project, Forge competes on those strengths rather than on release speed: next, Magnitude and FCC tested for real, then a demo of Forge on a free local model with the policy blocking something risky.
+
 ### Compared with claw-code
 
 [claw-code](https://github.com/ultraworkers/claw-code) is an open-source coding agent written in Rust, modeled on Claude Code. Forge's sandbox was built from the same idea, with its own code. This comparison is from claw-code's code and commits as of 2026-11-20 (release v0.1.13, 2026-11-09); I haven't run claw-code.
