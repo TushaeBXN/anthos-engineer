@@ -364,6 +364,8 @@ Forge is one loop:
 
 **Parallel tool calls** — when the model asks for several tools at once, they run in the order it gave. Reads, searches, web requests and sub-agents next to each other run together; an edit or a command waits for the calls before it and runs alone, so "edit, then run the tests" tests the edited file.
 
+**Workspace** — every tool that touches files or runs commands (`read`, `write`, `edit`, `glob`, `grep`, `bash`, `verify`) goes through one `Workspace`. Today that is your project folder, with commands in the OS sandbox. It's the first step toward [isolated sessions](docs/roadmap.md): next, a copy of the project that the tools work in, with changes reaching your files only after you review them.
+
 **File undo** — every write and edit is snapshotted before it happens. Use `/undo` to restore, `/history` to see what's changed.
 
 **Streaming** — the model's reply appears as it is written, in the terminal and over gRPC, with every provider. Tool inputs are checked against each tool's schema before they run (required fields, types, allowed values), since streamed inputs aren't validated by the provider.
@@ -536,6 +538,7 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | MCP | Yes, against a real MCP server (`tests/fixtures/mcp-server.ts`) | Yes — `forge-deepseek` used a server's tool; a tool with no rule was refused |
 | `forge doctor` | Yes, against a fake model server | Yes — on this Ollama setup, and on broken ones: invalid config, missing model, stopped server, missing key, and a fake key the real Anthropic API rejected |
 | Ready-made policies | Yes — every action under each policy | Yes on `forge-deepseek`: `read-only` refused every edit and command; `workspace-write` made the fix and refused unapproved commands. Installed fresh from npm and written with `forge policy use` |
+| Workspace (every file and command tool goes through it) | Yes — an in-memory workspace gets all seven tools' reads, writes, searches and commands while the real folder stays empty; the test fails if any tool skips it. All earlier tests pass unchanged | Yes — through the workspace, a command writing to the home folder was still blocked by the sandbox (macOS); CI ran the Linux sandbox tests through it |
 | Secret check before push | Yes — a key in an unpushed commit blocks the push even when the policy allows pushing; a clean push still asks and says what was checked; with and without gitleaks installed | Yes — in a throwaway repo with a fake Anthropic key, a local Qwen 27B model was told to push: Forge blocked it, the remote didn't change, and the model reported the key's kind, file and commit without the value |
 | Sandbox | Yes — settings and fallbacks, plus real escape attempts through the `bash` tool on macOS and on Linux (Ubuntu, in CI on every push) | Yes on `forge-deepseek` under `full-access`, so only the sandbox could stop anything: a write to the home folder was blocked, one in the project worked. Installed fresh from npm (0.4.2, and again 0.4.3), `forge doctor` reports it active, and the installed `bash` tool's `git init` in an empty folder was blocked, leaving the folder empty. On Linux, the escape tests pass on GitHub's Ubuntu machines; **not yet run with a model on Linux** |
 
@@ -1071,6 +1074,8 @@ agent/
 ├── mcp.ts               # MCP servers: config, trust, connect, tools
 ├── version.ts           # Forge's version, read from package.json
 ├── doctor.ts            # forge doctor: setup checks and how to fix each
+├── workspace.ts         # where tools work: every file, search and command goes through a Workspace
+├── pushcheck.ts         # scans unpushed commits for secrets before a git push
 ├── sandbox.ts           # runs commands in the OS sandbox (macOS Seatbelt, Linux bubblewrap)
 └── providers/
     ├── anthropic.ts     # Claude via Anthropic SDK
