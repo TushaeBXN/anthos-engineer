@@ -1206,7 +1206,7 @@ Tests never read your `~/.forgerc`, so they give the same result on any machine.
 
 ## Releases
 
-The current version is **0.4.5**. Each release is on the [releases page](https://github.com/TushaeBXN/anthos-engineer/releases), with notes on what changed and the VS Code extension attached, and on [npm](https://www.npmjs.com/package/forge-anthos-intelligence).
+The current version is **0.5.0**. Each release is on the [releases page](https://github.com/TushaeBXN/anthos-engineer/releases), with notes on what changed and the VS Code extension attached, and on [npm](https://www.npmjs.com/package/forge-anthos-intelligence).
 
 To update to the newest release:
 
@@ -1216,6 +1216,7 @@ npm install -g forge-anthos-intelligence@latest
 
 | Version | Date | What's new |
 |---|---|---|
+| [0.5.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.5.0) | 2026-12-01 | [Isolated sessions](#isolated-sessions) in a copy of the project, [containers](#containers) for their commands, and review-and-apply of their changes (`forge apply`); `edit` works on files with Windows line endings |
 | [0.4.5](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.4.5) | 2026-12-01 | Apache 2.0 license; a [secret check before every push](#secret-check-before-every-push); Magnitude and FCC providers; parallel sub-agents no longer lose edits to the same file |
 | [0.4.4](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.4.4) | 2026-11-20 | VS Code extension 0.1.1: questions can't reach a shell after Forge quits; models' `<think>` reasoning kept out of answers; `read` line numbers can't look like indentation |
 | [0.4.3](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.4.3) | 2026-11-20 | `forge --version`; misspelled options are errors instead of requests; `FORGE_PROVIDER` no longer keeps another provider's saved model; tool calls run in the model's order; first real session on Claude |
@@ -1226,7 +1227,11 @@ npm install -g forge-anthos-intelligence@latest
 | [0.2.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.2.0) | 2026-11-20 | [`forge doctor`](#checking-your-setup): checks the setup and says how to fix each problem |
 | [0.1.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.1.0) | 2026-11-19 | First release: the agent loop and policy, 13 providers, MCP, sub-agents, streaming, compaction, repo map, project index, gRPC, VS Code |
 
-**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed. Every file and command tool now goes through a `Workspace`, [`forge --isolated`](#isolated-sessions) works in a copy of the project, leaving your files unchanged, [`forge --container`](#containers) does the same with commands in a Docker container, and their changes are reviewed and applied file by file when the session ends (`forge apply <copy>` later).
+**Updating from 0.4.5:**
+- **New: [isolated sessions](#isolated-sessions).** `forge --isolated` works in a copy of the project, so your files don't change during the session. `forge --container` does the same with commands in a Docker container (`node:22-bookworm` by default; needs Docker). When the session ends, you review the changes and apply the ones you choose; `forge apply <copy>` does it later. A file you changed meanwhile is never overwritten. Without these flags, Forge works as before.
+- `edit` works on files with Windows line endings (`\r\n`). Before, every multi-line edit to such a file failed.
+- New setting: `forge config set containerImage <image>`.
+- VS Code extension 0.1.2 is attached again; it hasn't changed.
 
 **Updating from 0.4.4:**
 - **License:** Forge is now [Apache 2.0](#license). 0.4.4 and earlier stay MIT.
@@ -1261,7 +1266,7 @@ The v0.4.0 tag points at `099be44`, one commit before a fix to a test file; the 
 - `verify` is now checked as the commands it runs (`npx tsc`, `npm test`, `npx eslint`). If your policy has no rule for them, it asks before running; add shell rules for the ones you trust.
 - If your own policy uses `target: "**"` to mean the project, it also covers files outside it, such as `~/.ssh`. See [Rule order matters](#ready-made-policies).
 
-The VS Code extension is versioned on its own: 0.1.0 is attached to releases up to 0.4.3, 0.1.1 to 0.4.4, and 0.1.2 from 0.4.5. Every release has it attached, so the [latest release](https://github.com/TushaeBXN/anthos-engineer/releases/latest) always has a copy.
+The VS Code extension is versioned on its own: 0.1.0 is attached to releases up to 0.4.3, 0.1.1 to 0.4.4, and 0.1.2 from 0.4.5 on. Every release has it attached, so the [latest release](https://github.com/TushaeBXN/anthos-engineer/releases/latest) always has a copy.
 
 Forge stays at 0.x while some integrations (Xcode, providers other than Ollama and Anthropic) haven't been run for real. See [What has been tested](#what-has-been-tested-and-how).
 
