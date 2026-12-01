@@ -453,21 +453,23 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 ### Compared with Cloudroom
 
-[Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, Pi, OpenCode) in isolated sandboxes, on your Mac or in its cloud, with live sessions that move between the two. This is from its repository and releases as of 2026-11-30 (desktop app v178); Cloudroom hasn't been run here.
+[Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, OpenCode, Antigravity and others) in isolated sandboxes: on your Mac, in its cloud, or on your own server, with threads that move between them ("Teleport") and a phone app. This is from its repository and releases as of 2026-12-01 (desktop app v179, core 0.1.136); Cloudroom hasn't been run here.
 
-| | Forge | Cloudroom |
+| | Forge 0.4.5 | Cloudroom v179 |
 |---|---|---|
 | What it is | Its own coding agent | Runs other agents in sandboxes |
-| Where it runs | Your machine | Your Mac or its cloud |
-| App | Terminal and VS Code | Desktop app for macOS, Linux and Windows |
-| Safety | A policy check on every action, an audit log, an OS sandbox, a secret check before every push | Isolation per sandbox; no per-action policy found |
-| Models | 15 providers, including free local ones (Ollama, Magnitude) | Whatever each agent uses |
+| Where it runs | Your machine | Your Mac, its cloud, or your own server; a phone app |
+| App | Terminal and VS Code | Desktop app for macOS, Linux and Windows; phone app |
+| Safety | A policy check on every action, an audit log, an OS sandbox for commands, a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
+| Models | 15 providers, including free local ones (Ollama, Magnitude, FCC) | Whatever each agent uses |
 | Cost | Free | Free tier, then paid plans for cloud use |
 | License | Apache 2.0 (MIT through 0.4.4) | Apache 2.0 |
-| Releases | 7 so far | 178 desktop releases, often more than one a day |
-| Community | New, one maintainer | About 2,000 stars |
+| Releases | 8 in total | 179 desktop releases, often more than one a day |
+| Community | New, one maintainer | About 2,080 stars, 348 forks |
 
-**In short:** Cloudroom leads on reach: a desktop app, cloud sessions, more agents, Windows, and a fast release pace. Forge leads on control (what each action may do, and a record of what happened) and on free local models. As a one-person project, Forge competes on those strengths rather than on release speed: next, Magnitude and FCC tested for real, then a demo of Forge on a free local model with the policy blocking something risky.
+**Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes.
+
+**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The biggest gap is isolation: Cloudroom runs every session in a sandbox, while Forge's OS sandbox covers commands only. Closing it is the [v2 roadmap](#why-this-exists), starting with a `Sandbox` interface that `bash`, `read`, `write` and `edit` all go through. Also next: Magnitude and FCC tested for real.
 
 ### Compared with claw-code
 
