@@ -13,6 +13,7 @@
  *   forge query <name>    Show what depends on a function or module
  *   forge --version       Show the version
  */
+import fs from "node:fs";
 import path from "node:path";
 import { glob } from "glob";
 import { runTurn } from "../agent/loop.js";
@@ -221,8 +222,15 @@ async function serve(args: string[]): Promise<void> {
   await detectContextWindow();
   const mcp = await connectMcp(process.cwd());
   for (const s of mcp.servers) console.log(`  MCP ${s.name}: ${s.state === "connected" ? `${s.tools} tools` : `${s.state} — ${s.detail}`}`);
-  const { port } = await startServer({ host, port: Number(flag("--port") ?? 50051), token: process.env["FORGE_GRPC_TOKEN"] || undefined, extraTools: mcp.tools });
-  console.log(`\n  Forge gRPC server on ${host}:${port}${process.env["FORGE_GRPC_TOKEN"] ? " (token required)" : ""}`);
+  const certFile = process.env["FORGE_GRPC_CERT"];
+  const keyFile = process.env["FORGE_GRPC_KEY"];
+  if (Boolean(certFile) !== Boolean(keyFile)) throw new Error("Set both FORGE_GRPC_CERT and FORGE_GRPC_KEY for TLS, or neither.");
+  const tls = certFile && keyFile ? { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) } : undefined;
+  const insecure = ["1", "true", "on"].includes((process.env["FORGE_GRPC_INSECURE"] ?? "").toLowerCase());
+  const token = process.env["FORGE_GRPC_TOKEN"] || undefined;
+  const { port } = await startServer({ host, port: Number(flag("--port") ?? 50051), token, tls, insecure, extraTools: mcp.tools });
+  const notes = [tls ? "TLS" : "", token ? "token required" : ""].filter(Boolean).join(", ");
+  console.log(`\n  Forge gRPC server on ${host}:${port}${notes ? ` (${notes})` : ""}`);
   console.log("  Protocol: grpc/forge.proto. Press Ctrl+C to stop.\n");
 }
 

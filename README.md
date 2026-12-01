@@ -927,7 +927,7 @@ forge serve --port 50051
 npx tsx grpc/client-example.ts "what does agent/undo.ts do?" --port 50051
 ```
 
-**Security:** the server listens on `127.0.0.1` only. To listen on another address you must set `FORGE_GRPC_TOKEN`, and clients then send `authorization: Bearer <token>`. The connection is not encrypted, so to reach Forge from another machine, use an SSH tunnel rather than exposing the port.
+**Security:** the server listens on `127.0.0.1` only. To listen on another address (`--host`) you must set `FORGE_GRPC_TOKEN`, and clients then send `authorization: Bearer <token>`. Off localhost the connection must also be encrypted: set `FORGE_GRPC_CERT` and `FORGE_GRPC_KEY` to PEM files and Forge serves over TLS (the example client takes `--host` and `FORGE_GRPC_CA`). If the network is already private, such as a VPN or an SSH tunnel, `FORGE_GRPC_INSECURE=1` allows an unencrypted connection; without one of these Forge refuses to start. On a single machine none of this is needed.
 
 ---
 

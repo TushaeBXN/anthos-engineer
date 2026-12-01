@@ -4,7 +4,8 @@
  * When the policy says "ask", the client gets an ApprovalRequest and the
  * turn waits for its answer; if the client goes away, the answer is no.
  *
- * Listens on 127.0.0.1 by default. Any other address needs a token.
+ * Listens on 127.0.0.1 by default. Any other address needs a token, and TLS
+ * (or an explicit insecure opt-in for a network that is already private).
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -37,6 +38,10 @@ export interface ServeOptions {
   port?: number;
   /** When set, clients must send "authorization: Bearer <token>". Required off localhost. */
   token?: string;
+  /** PEM certificate chain and private key: the connection is encrypted. Required off localhost unless insecure. */
+  tls?: { cert: Buffer; key: Buffer };
+  /** Allow an unencrypted connection off localhost, for a network that is already private (VPN, SSH tunnel). */
+  insecure?: boolean;
   /** Build the agent for a session. Tests pass a scripted one. */
   makeAgent?: (cwd: string, io: AgentIO) => Agent;
   /** Tools from outside Forge (MCP) given to every session's agent. */
@@ -55,6 +60,15 @@ export async function startServer(options: ServeOptions = {}): Promise<{ port: n
   if (!LOOPBACK.has(host) && !options.token) {
     throw new Error(`Listening on ${host} lets other machines drive Forge on this one. Set FORGE_GRPC_TOKEN to require a token.`);
   }
+  if (!LOOPBACK.has(host) && !options.tls && !options.insecure) {
+    throw new Error(
+      `Listening on ${host} without TLS sends the token, your prompts and your code across the network unencrypted. ` +
+        "Set FORGE_GRPC_CERT and FORGE_GRPC_KEY (PEM files) to use TLS, or FORGE_GRPC_INSECURE=1 if the network is already private (a VPN or SSH tunnel).",
+    );
+  }
+  const credentials = options.tls
+    ? grpc.ServerCredentials.createSsl(null, [{ cert_chain: options.tls.cert, private_key: options.tls.key }], false)
+    : grpc.ServerCredentials.createInsecure();
 
   const server = new grpc.Server();
   server.addService(forgeService().Forge.service, {
@@ -62,7 +76,7 @@ export async function startServer(options: ServeOptions = {}): Promise<{ port: n
   });
   const address = host.includes(":") ? `[${host}]:${options.port ?? 50051}` : `${host}:${options.port ?? 50051}`;
   const port = await new Promise<number>((resolve, reject) =>
-    server.bindAsync(address, grpc.ServerCredentials.createInsecure(), (err, bound) => (err ? reject(err) : resolve(bound))),
+    server.bindAsync(address, credentials, (err, bound) => (err ? reject(err) : resolve(bound))),
   );
   return {
     port,

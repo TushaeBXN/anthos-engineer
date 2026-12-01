@@ -4,8 +4,10 @@
  *   npx tsx grpc/client-example.ts "what does agent/loop.ts do?" [--port 50051] [--cwd /path/to/project]
  *
  * Approval requests are asked in the terminal; with no terminal they are declined.
- * Set FORGE_GRPC_TOKEN if the server requires one.
+ * Set FORGE_GRPC_TOKEN if the server requires one. For a TLS server, add --host <name>
+ * and set FORGE_GRPC_CA to the PEM file that signed its certificate (or the certificate itself).
  */
+import fs from "node:fs";
 import readline from "node:readline/promises";
 import * as grpc from "@grpc/grpc-js";
 import { forgeService } from "./server.js";
@@ -18,15 +20,17 @@ const flag = (name: string) => {
   return i >= 0 ? args.splice(i, 2)[1] : undefined;
 };
 const port = flag("--port") ?? "50051";
+const host = flag("--host") ?? "127.0.0.1";
 const cwd = flag("--cwd") ?? process.cwd();
 const question = args.join(" ");
 if (!question) {
-  console.error('Usage: npx tsx grpc/client-example.ts "<question>" [--port N] [--cwd DIR]');
+  console.error('Usage: npx tsx grpc/client-example.ts "<question>" [--port N] [--host H] [--cwd DIR]');
   process.exit(1);
 }
 
 const { Forge } = forgeService();
-const client = new Forge(`127.0.0.1:${port}`, grpc.credentials.createInsecure());
+const ca = process.env["FORGE_GRPC_CA"];
+const client = new Forge(`${host}:${port}`, ca ? grpc.credentials.createSsl(fs.readFileSync(ca)) : grpc.credentials.createInsecure());
 const metadata = new grpc.Metadata();
 if (process.env["FORGE_GRPC_TOKEN"]) metadata.set("authorization", `Bearer ${process.env["FORGE_GRPC_TOKEN"]}`);
 

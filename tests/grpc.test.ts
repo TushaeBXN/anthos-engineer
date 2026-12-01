@@ -121,6 +121,12 @@ describe("gRPC server", () => {
     await assert.rejects(startServer({ host: "0.0.0.0", port: 0 }), /FORGE_GRPC_TOKEN/);
   });
 
+  test("listening off localhost with a token but no TLS is refused unless insecure is chosen", async () => {
+    await assert.rejects(startServer({ host: "0.0.0.0", port: 0, token: "s3cret" }), /FORGE_GRPC_CERT/);
+    const open = await startServer({ host: "0.0.0.0", port: 0, token: "s3cret", insecure: true, makeAgent: scriptedAgent });
+    await open.stop();
+  });
+
   test("with a token, a client without it is rejected and one with it gets through", async () => {
     const secured = await startServer({ port: 0, token: "s3cret", makeAgent: scriptedAgent });
     const client = connect(secured.port);
