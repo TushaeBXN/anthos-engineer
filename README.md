@@ -1150,7 +1150,7 @@ Tests never read your `~/.forgerc`, so they give the same result on any machine.
 
 ## Releases
 
-The current version is **0.4.4**. Each release is on the [releases page](https://github.com/TushaeBXN/anthos-engineer/releases), with notes on what changed and the VS Code extension attached, and on [npm](https://www.npmjs.com/package/forge-anthos-intelligence).
+The current version is **0.4.5**. Each release is on the [releases page](https://github.com/TushaeBXN/anthos-engineer/releases), with notes on what changed and the VS Code extension attached, and on [npm](https://www.npmjs.com/package/forge-anthos-intelligence).
 
 To update to the newest release:
 
@@ -1160,6 +1160,7 @@ npm install -g forge-anthos-intelligence@latest
 
 | Version | Date | What's new |
 |---|---|---|
+| [0.4.5](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.4.5) | 2026-12-01 | Apache 2.0 license; a [secret check before every push](#secret-check-before-every-push); Magnitude and FCC providers; parallel sub-agents no longer lose edits to the same file |
 | [0.4.4](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.4.4) | 2026-11-20 | VS Code extension 0.1.1: questions can't reach a shell after Forge quits; models' `<think>` reasoning kept out of answers; `read` line numbers can't look like indentation |
 | [0.4.3](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.4.3) | 2026-11-20 | `forge --version`; misspelled options are errors instead of requests; `FORGE_PROVIDER` no longer keeps another provider's saved model; tool calls run in the model's order; first real session on Claude |
 | [0.4.2](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.4.2) | 2026-11-20 | Sandbox fixes: commands can no longer swap `.git` for another, or create a policy file or repo where there was none |
@@ -1169,22 +1170,23 @@ npm install -g forge-anthos-intelligence@latest
 | [0.2.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.2.0) | 2026-11-20 | [`forge doctor`](#checking-your-setup): checks the setup and says how to fix each problem |
 | [0.1.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.1.0) | 2026-11-19 | First release: the agent loop and policy, 13 providers, MCP, sub-agents, streaming, compaction, repo map, project index, gRPC, VS Code |
 
-**Updating from 0.4.2:**
-- An option Forge doesn't know, such as `forge --verison`, now stops with an error. Before, it was sent to the model as a request.
-- `FORGE_PROVIDER=anthropic forge` with Ollama saved in `~/.forgerc` now uses Claude's default model. Before, it asked Anthropic for your Ollama model and failed with "not found". Set `FORGE_MODEL` to choose another.
-- When the model asks for an edit and a command in one reply, the command now runs after the edit. Before, commands ran first, so tests could run against the old file.
-
-**Not yet released** (on `main`, for 0.4.5):
-
-- **License:** MIT → [Apache 2.0](#license). 0.4.4 and earlier stay MIT
-- **Providers:** [Magnitude](https://github.com/magnitudedev/magnitude) (`forge config set provider magnitude`) and [Free Claude Code](https://github.com/alishahryar1/free-claude-code) (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. Both are tested against stand-ins only
-- **[Secret check before every push](#secret-check-before-every-push):** commits about to be pushed are scanned for keys, and a push with one is refused
-- **Fixes:** sub-agents editing the same file at the same time no longer lose each other's edits; a project's MCP server prompt names the environment variables it would get
+**Updating from 0.4.4:**
+- **License:** Forge is now [Apache 2.0](#license). 0.4.4 and earlier stay MIT.
+- **`git push` from inside Forge can now be refused.** Before a push runs, Forge scans the commits that haven't been pushed for API keys, tokens and private keys, and refuses the push if it finds any, whatever your policy says. For a false positive, push yourself. See [Secret check before every push](#secret-check-before-every-push).
+- **New providers:** [Magnitude](https://github.com/magnitudedev/magnitude) (`forge config set provider magnitude`) and [Free Claude Code](https://github.com/alishahryar1/free-claude-code) (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. Both are tested against stand-ins only so far.
+- Sub-agents editing the same file at the same time no longer lose each other's edits, and a failed edit no longer adds an `/undo` step.
+- A project's MCP server prompt now names the environment variables the server would be given.
+- VS Code extension 0.1.2 is attached; the only change is its license.
 
 **Updating from 0.4.3:**
 - **Update the VS Code extension to 0.1.1** (attached to the release). In 0.1.0, once Forge quit inside its terminal, the next question was typed into the shell left behind and ran as a command, outside Forge's policy and sandbox. Now the terminal runs only Forge and ends when it does.
 - A local model's thinking (text ending with `</think>`) no longer shows up in its answer, and isn't kept in the conversation.
 - `read` shows lines as `3→  text`. If you have scripts or prompts that parse its output, the separator after the number is now `→` instead of two spaces.
+
+**Updating from 0.4.2:**
+- An option Forge doesn't know, such as `forge --verison`, now stops with an error. Before, it was sent to the model as a request.
+- `FORGE_PROVIDER=anthropic forge` with Ollama saved in `~/.forgerc` now uses Claude's default model. Before, it asked Anthropic for your Ollama model and failed with "not found". Set `FORGE_MODEL` to choose another.
+- When the model asks for an edit and a command in one reply, the command now runs after the edit. Before, commands ran first, so tests could run against the old file.
 
 The v0.4.0 tag points at `099be44`, one commit before a fix to a test file; the published code is the same.
 
@@ -1201,7 +1203,7 @@ The v0.4.0 tag points at `099be44`, one commit before a fix to a test file; the 
 - `verify` is now checked as the commands it runs (`npx tsc`, `npm test`, `npx eslint`). If your policy has no rule for them, it asks before running; add shell rules for the ones you trust.
 - If your own policy uses `target: "**"` to mean the project, it also covers files outside it, such as `~/.ssh`. See [Rule order matters](#ready-made-policies).
 
-The VS Code extension is versioned on its own: 0.1.0 is attached to releases up to 0.4.3, and 0.1.1 from 0.4.4. Every release has it attached, so the [latest release](https://github.com/TushaeBXN/anthos-engineer/releases/latest) always has a copy.
+The VS Code extension is versioned on its own: 0.1.0 is attached to releases up to 0.4.3, 0.1.1 to 0.4.4, and 0.1.2 from 0.4.5. Every release has it attached, so the [latest release](https://github.com/TushaeBXN/anthos-engineer/releases/latest) always has a copy.
 
 Forge stays at 0.x while some integrations (Xcode, providers other than Ollama and Anthropic) haven't been run for real. See [What has been tested](#what-has-been-tested-and-how).
 
