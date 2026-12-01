@@ -55,6 +55,8 @@ export interface McpConnection {
 export interface McpOptions {
   /** Ask whether a project's server may start. Leave out when no one can answer: untrusted servers are skipped. */
   trust?: (question: string) => Promise<"yes" | "no" | "always">;
+  /** The folder servers start in, when not cwd (an isolated copy). Config and trust still come from cwd. */
+  serverCwd?: string;
 }
 
 const CONNECT_TIMEOUT_MS = 20_000;
@@ -96,7 +98,7 @@ export async function connectMcp(cwd: string, options: McpOptions = {}): Promise
     toStart.map(async ({ name, config, source }) => {
       const client = new Client({ name: "forge", version: VERSION });
       try {
-        await withTimeout(connect(client, name, config, cwd), CONNECT_TIMEOUT_MS, `${name} did not start within ${CONNECT_TIMEOUT_MS / 1000}s`);
+        await withTimeout(connect(client, name, config, options.serverCwd ?? cwd), CONNECT_TIMEOUT_MS, `${name} did not start within ${CONNECT_TIMEOUT_MS / 1000}s`);
         clients.push(client);
         const listed = await listAllTools(client);
         return { status: { name, source, state: "connected" as const, tools: listed.length }, client, listed };

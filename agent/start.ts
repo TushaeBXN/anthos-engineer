@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { recordDecision } from "../policy/audit.js";
+import type { Workspace } from "./workspace.js";
 import type { Access } from "../policy/check.js";
 import { loadPolicy } from "../policy/parser.js";
 import { makeTools } from "../tools/index.js";
@@ -40,7 +41,8 @@ export interface AgentIO {
 }
 
 /** extraTools: tools from outside Forge, such as MCP servers, added after Forge's own. */
-export function createAgent(cwd = process.cwd(), io?: AgentIO, extraTools: Tool[] = []): CreatedAgent {
+/** workspace: where the tools work, when not cwd itself (an isolated copy, agent/isolate.ts); cwd is then its root. */
+export function createAgent(cwd = process.cwd(), io?: AgentIO, extraTools: Tool[] = [], workspace?: Workspace): CreatedAgent {
   const model = resolveModel();
   const budget = Number(process.env["FORGE_BUDGET_USD"]);
   const alwaysAllowed = new Set<string>();
@@ -69,6 +71,7 @@ export function createAgent(cwd = process.cwd(), io?: AgentIO, extraTools: Tool[
     screen: io?.screen ?? terminal,
     who: { agentId: "forge", sessionId: crypto.randomUUID() },
     cwd,
+    workspace,
     interactive: io ? true : Boolean(process.stdin.isTTY),
     approve(label, reason, access) {
       const ask = approvals.then(async () => {

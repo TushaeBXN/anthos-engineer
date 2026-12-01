@@ -118,9 +118,9 @@ The shell check reads command text; it can't see what a command will actually do
 | Commands confined by the OS sandbox (macOS Seatbelt, Linux bubblewrap) | **Done** — the first step |
 | A secret check before every push | **Done**, on `main` |
 | A `Workspace` interface that `read`, `write`, `edit`, `glob`, `grep`, `bash` and `verify` all go through | **Done**, on `main`: today it is your project folder, as before |
-| An isolated copy of the project (`forge --isolated`) that tools work in | Not started — the next step |
+| An isolated copy of the project (`forge --isolated`) that tools work in | **Done**, on `main`: see [Isolated sessions](#isolated-sessions) |
 | A container or VM backend (optional, later) | Not started |
-| Review the diff and choose what to apply back to your files | Not started |
+| Review the diff and choose what to apply back to your files | Not started — the next step |
 
 Beyond that: tighter tool-calling support for more local models.
 
@@ -162,6 +162,7 @@ Every `⎿` line is a tool call that passed the policy check. Lines starting wit
 |---|---|
 | `forge` | Start a conversation |
 | `forge "<request>"` | Do one thing and exit |
+| `forge --isolated ["<request>"]` | Work in a copy of the project: your files don't change. See [Isolated sessions](#isolated-sessions) |
 | `forge init` | Build the [project index](#project-index) for `forge query` and `find_dependents` |
 | `forge query <name>` | Show what depends on a function or module |
 | `forge providers` | List providers and whether each key is set |
@@ -538,6 +539,7 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | MCP | Yes, against a real MCP server (`tests/fixtures/mcp-server.ts`) | Yes — `forge-deepseek` used a server's tool; a tool with no rule was refused |
 | `forge doctor` | Yes, against a fake model server | Yes — on this Ollama setup, and on broken ones: invalid config, missing model, stopped server, missing key, and a fake key the real Anthropic API rejected |
 | Ready-made policies | Yes — every action under each policy | Yes on `forge-deepseek`: `read-only` refused every edit and command; `workspace-write` made the fix and refused unapproved commands. Installed fresh from npm and written with `forge policy use` |
+| Isolated sessions (`--isolated`) | Yes — the copy has the files and `.git`; edits, new files and commands change only the copy; a command can't write into a project outside the temp folders; `write` and `edit` given the project's full path change the copy, and outside the copy is refused; `git push` is refused | Yes — a local Qwen 27B model added a function in an isolated session: the copy changed, the project's file didn't, and the printed `diff` showed exactly the change |
 | Workspace (every file and command tool goes through it) | Yes — an in-memory workspace gets all seven tools' reads, writes, searches and commands while the real folder stays empty; the test fails if any tool skips it. All earlier tests pass unchanged | Yes — through the workspace, a command writing to the home folder was still blocked by the sandbox (macOS); CI ran the Linux sandbox tests through it |
 | Secret check before push | Yes — a key in an unpushed commit blocks the push even when the policy allows pushing; a clean push still asks and says what was checked; with and without gitleaks installed | Yes — in a throwaway repo with a fake Anthropic key, a local Qwen 27B model was told to push: Forge blocked it, the remote didn't change, and the model reported the key's kind, file and commit without the value |
 | Sandbox | Yes — settings and fallbacks, plus real escape attempts through the `bash` tool on macOS and on Linux (Ubuntu, in CI on every push) | Yes on `forge-deepseek` under `full-access`, so only the sandbox could stop anything: a write to the home folder was blocked, one in the project worked. Installed fresh from npm (0.4.2, and again 0.4.3), `forge doctor` reports it active, and the installed `bash` tool's `git init` in an empty folder was blocked, leaving the folder empty. On Linux, the escape tests pass on GitHub's Ubuntu machines; **not yet run with a model on Linux** |
@@ -680,6 +682,20 @@ These are tested action by action (`tests/presets.test.ts`) and were run for rea
 | `verify`, `npm test -- --watch` | allow |
 | `rm -rf dist`, `git commit` | ask |
 | `git push origin main` | deny |
+
+### Isolated sessions
+
+`forge --isolated` (or `forge --isolated "<request>"`) works in a copy of the project instead of the project itself. Your files don't change during the session.
+
+- Forge copies the project, including `.git`, into a new folder in the system's temp folder. On macOS it's an APFS clone: instant, and it takes no extra space until files change. On Linux it uses reflinks where the file system supports them, and a full copy where it doesn't.
+- Every tool works in the copy: reads, writes, edits, searches, commands and `verify`. The policy still checks every action.
+- Commands are held to the copy by the [sandbox](#sandbox). Forge's own `write` and `edit` write only inside the copy, and a path into your project means the same file in the copy.
+- `git push` is refused, whatever the policy says: changes leave the machine only after you've reviewed them.
+- When the session ends, Forge says where the copy is and prints a `diff` command to see the changes. The copy is left in place.
+
+**Not yet:** reviewing the changes and applying the ones you choose to your project. That's the next step on the [roadmap](docs/roadmap.md); for now, copy what you want yourself.
+
+**Not isolated:** MCP servers, which run as you, outside the sandbox; and commands where there's no OS sandbox (Windows, or Linux without bubblewrap). The sandbox lets commands write in the temp folders, so a project that is itself in a temp folder isn't protected from them.
 
 ### Secret check before every push
 
@@ -1075,6 +1091,7 @@ agent/
 ├── version.ts           # Forge's version, read from package.json
 ├── doctor.ts            # forge doctor: setup checks and how to fix each
 ├── workspace.ts         # where tools work: every file, search and command goes through a Workspace
+├── isolate.ts           # forge --isolated: the tools work in a copy of the project
 ├── pushcheck.ts         # scans unpushed commits for secrets before a git push
 ├── sandbox.ts           # runs commands in the OS sandbox (macOS Seatbelt, Linux bubblewrap)
 └── providers/
@@ -1109,7 +1126,7 @@ model/                   # the project index behind forge init and find_dependen
 verify/chain.ts          # type check → tests → lint
 executor/git.ts          # guarded git helpers
 diff/semantic.ts         # semantic diff grouping
-tests/                   # 359 tests; fixtures/ holds small MCP servers used by them
+tests/                   # 365 tests; fixtures/ holds small MCP servers used by them
 ```
 
 ---
@@ -1117,7 +1134,7 @@ tests/                   # 359 tests; fixtures/ holds small MCP servers used by 
 ## Tests
 
 ```bash
-npm test               # 359 tests
+npm test               # 365 tests
 ```
 
 CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installed, so the Linux sandbox tests run for real there; on a Mac, the macOS ones run instead.
@@ -1128,6 +1145,7 @@ CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installe
 |---|---|---|
 | `loop` | 19 | Tool calls and results, deny / ask / approve, unattended refusals, cut-off and empty replies, step and budget limits, tool calls run in the model's order |
 | `check` | 19 | Path escapes, symlinks, chained commands, git rules, protected files |
+| `isolate` | 6 | The copy (APFS clone on macOS, plain copy elsewhere); edits, new files and commands change only the copy; the sandbox keeps a command out of the project; full paths into the project go to the copy; `git push` refused |
 | `workspace` | 1 | read, write, edit, glob, grep, bash and verify all act on the workspace they're given, not the disk; it fails if any tool skips it |
 | `pushcheck` | 7 | What counts as a push; keys found only in unpushed commits, shown only as a preview; a push with a key blocked in the loop, even when allowed; a clean push asks |
 | `policy` | 13 | Rule matching, deny-by-default, approval rules |
@@ -1183,7 +1201,7 @@ npm install -g forge-anthos-intelligence@latest
 | [0.2.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.2.0) | 2026-11-20 | [`forge doctor`](#checking-your-setup): checks the setup and says how to fix each problem |
 | [0.1.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.1.0) | 2026-11-19 | First release: the agent loop and policy, 13 providers, MCP, sub-agents, streaming, compaction, repo map, project index, gRPC, VS Code |
 
-**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed. Inside, every file and command tool now goes through a `Workspace` (step 1 toward isolated sessions); nothing changes in how Forge behaves.
+**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed. Every file and command tool now goes through a `Workspace`, and [`forge --isolated`](#isolated-sessions) works in a copy of the project, leaving your files unchanged.
 
 **Updating from 0.4.4:**
 - **License:** Forge is now [Apache 2.0](#license). 0.4.4 and earlier stay MIT.

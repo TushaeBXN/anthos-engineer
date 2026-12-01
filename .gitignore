@@ -3,3 +3,4 @@ dist/
 .forge/
 *.js.map
 *.vsix
+.forge-test-*/

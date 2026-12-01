@@ -4,6 +4,7 @@
  *
  *   forge                 Start a conversation
  *   forge "<request>"     Do one thing and exit
+ *   forge --isolated ...  Work in a copy of the project; the project doesn't change
  *   forge doctor          Check the setup
  *   forge policy          Ready-made policies for forge.policy.yaml
  *   forge init            Index the project, for find_dependents
@@ -18,10 +19,29 @@ import type { McpConnection } from "../agent/mcp.js";
 import { confirm, printHeader, printStatus, prompt, statusLine, terminal } from "../agent/ui.js";
 import { runCommand, type CommandContext } from "./commands.js";
 import { VERSION } from "../agent/version.js";
+import { isolatedCopy, type IsolatedCopy } from "../agent/isolate.js";
+
+/** Set by --isolated: the copy the tools work in. Otherwise they work in the current folder. */
+let isolated: IsolatedCopy | undefined;
+const root = () => isolated?.copy ?? process.cwd();
+const newAgent = (mcp: McpConnection) => createAgent(root(), undefined, mcp.tools, isolated?.workspace);
+
+/** Say where the session's changes are, since they aren't in the project. */
+function isolatedNote(when: "start" | "end"): void {
+  if (!isolated) return;
+  if (when === "start") {
+    terminal.note(`Isolated: working in a copy of this project (${isolated.method === "clone" ? "an APFS clone" : "a copy"}). Your files won't change.`);
+    terminal.note(`Copy: ${isolated.copy}`);
+    return;
+  }
+  terminal.note(`Isolated session: the changes are in ${isolated.copy}; your project is unchanged.`);
+  terminal.note(`See them: diff -ru --exclude=.git --exclude=node_modules "${isolated.project}" "${isolated.copy}"`);
+}
 
 const HELP = `
   forge                          Start a conversation
   forge "<request>"              Do one thing and exit
+  forge --isolated ["<request>"] Work in a copy of the project: your files don't change
   forge doctor [--json]          Check the setup and say how to fix what's wrong
   forge providers                List providers and the key each needs
   forge policy                   List the ready-made policies
@@ -42,7 +62,10 @@ const HELP = `
 /** Start the MCP servers in ~/.forge/mcp.json and .forge/mcp.json, and say how each went. */
 async function startMcp(): Promise<McpConnection> {
   const { connectMcp } = await import("../agent/mcp.js");
-  const mcp = await connectMcp(process.cwd(), { trust: process.stdin.isTTY ? (q) => confirm(`${q}?`) : undefined });
+  const mcp = await connectMcp(process.cwd(), {
+    trust: process.stdin.isTTY ? (q) => confirm(`${q}?`) : undefined,
+    serverCwd: isolated?.copy,
+  });
   for (const s of mcp.servers) {
     terminal.note(`MCP ${s.name}: ${s.state === "connected" ? `${s.tools} tools` : `${s.state} — ${s.detail}`}`);
   }
@@ -53,12 +76,14 @@ async function startMcp(): Promise<McpConnection> {
 async function once(request: string): Promise<void> {
   await detectContextWindow();
   const mcp = await startMcp();
+  isolatedNote("start");
   try {
-    const agent = createAgent(process.cwd(), undefined, mcp.tools);
+    const agent = newAgent(mcp);
     await runTurn(request, agent);
     printStatus(agent.usage);
   } finally {
     await mcp.close();
+    isolatedNote("end");
   }
 }
 
@@ -66,20 +91,22 @@ async function once(request: string): Promise<void> {
 async function chat(): Promise<void> {
   await detectContextWindow();
   const mcp = await startMcp();
+  isolatedNote("start");
   try {
     await conversation(mcp);
   } finally {
     await mcp.close();
+    isolatedNote("end");
   }
 }
 
 async function conversation(mcp: McpConnection): Promise<void> {
-  let agent = createAgent(process.cwd(), undefined, mcp.tools);
+  let agent = newAgent(mcp);
   let lastText = "";
 
   const ctx: CommandContext = {
     get agent() { return agent; },
-    reset() { agent = createAgent(process.cwd(), undefined, mcp.tools); lastText = ""; },
+    reset() { agent = newAgent(mcp); lastText = ""; },
     lastText() { return lastText; },
   };
 
@@ -218,7 +245,16 @@ async function query(name: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const [command, ...rest] = process.argv.slice(2);
+  const argv = process.argv.slice(2);
+  // --isolated comes before the request: forge --isolated, or forge --isolated "<request>".
+  if (argv[0] === "--isolated") {
+    argv.shift();
+    if (argv[0] !== undefined && !argv[0].includes(" ") && ["init", "providers", "doctor", "policy", "serve", "config", "query"].includes(argv[0])) {
+      throw new Error(`--isolated is for conversations and requests, not "forge ${argv[0]}".`);
+    }
+    isolated = isolatedCopy(process.cwd());
+  }
+  const [command, ...rest] = argv;
 
   if (command === undefined) return chat();
   if (command === "help" || command === "--help" || command === "-h") return console.log(HELP);

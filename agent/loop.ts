@@ -227,6 +227,23 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
         "Tell the user it was blocked, and do not answer as if it had run.",
     );
   }
+  // In an isolated copy, changes reach the project only after the person reviews them, so they can't
+  // leave the machine from the copy either.
+  if (access.kind === "shell" && agent.workspace?.isolatedFrom && isGitPush(access.command)) {
+    agent.audit({
+      request: { resource: "shell", operation: access.command, target: "*", ...agent.who },
+      decision: "deny",
+      matchedRuleId: null,
+      reason: "Push blocked: this is an isolated session; its changes haven't been applied to the project",
+      timestamp: new Date().toISOString(),
+    });
+    agent.screen.activity(label, "blocked: isolated session", true);
+    return failed(
+      call,
+      "Push blocked: this is an isolated session working in a copy of the project. Its changes reach the " +
+        "project, and can be pushed from there, only after the user reviews them. Do not try another way to push.",
+    );
+  }
   // A push is checked for secrets in what it would send, whatever the policy says about pushing.
   if (access.kind === "shell" && isGitPush(access.command)) {
     const scan = scanPush(agent.workspace?.root ?? agent.cwd);

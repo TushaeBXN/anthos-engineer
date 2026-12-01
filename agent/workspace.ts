@@ -39,6 +39,8 @@ export interface ExecOptions {
 export interface Workspace {
   /** The folder the tools work in. */
   readonly root: string;
+  /** Set when root is an isolated copy (agent/isolate.ts): the project it was copied from. */
+  readonly isolatedFrom?: string;
   /** Absolute path for a path the model gave. */
   resolve(file: string): string;
   readFile(file: string): Promise<string>;
