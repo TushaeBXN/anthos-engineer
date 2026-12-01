@@ -412,6 +412,7 @@ Forge is one loop:
 - When a tool is blocked, a small local model may answer from memory as if it had run. Forge still prints the `⎿ … not allowed` line and logs the block, so what actually happened is always visible
 - Sub-agents running in parallel can edit the same file: each edit now lands (one change at a time per file), but a sub-agent that rewrites a whole file from an old read can still overwrite another's change. Use parallel tasks for separate files or read-only work
 - The audit log records which MCP server and tool ran, not what was sent to it
+- `edit` fails on files with Windows line endings (`\r\n`): the model's `\n` doesn't match. `write` still works
 - A model's reply can't be cancelled mid-request; timeouts and retries are the SDKs' defaults
 - The [secret check before a push](#secret-check-before-every-push) has no ignore list of its own (gitleaks' `.gitleaksignore` works when gitleaks is installed): for a false positive, push yourself. It checks the folder Forge started in, not one a command `cd`s into
 - The 32k context wrapper (`num_ctx` Modelfile) is a manual step. Forge reads the window from Ollama once it's set, but doesn't create the Modelfile for you
@@ -469,13 +470,13 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 **Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes.
 
-**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The biggest gap is isolation: Cloudroom runs every session in a sandbox, while Forge's OS sandbox covers commands only. Closing it is the [v2 roadmap](#why-this-exists), starting with a `Sandbox` interface that `bash`, `read`, `write` and `edit` all go through. Also next: Magnitude and FCC tested for real.
+**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The biggest gap is isolation: Cloudroom runs every session in a sandbox, while Forge's OS sandbox covers commands only. Closing it is step 6 of the [roadmap](docs/roadmap.md), starting with a `Sandbox` interface that `bash`, `read`, `write` and `edit` all go through. The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
 
 ### Compared with claw-code
 
-[claw-code](https://github.com/ultraworkers/claw-code) is an open-source coding agent written in Rust, modeled on Claude Code. Forge's sandbox was built from the same idea, with its own code. This comparison is from claw-code's code and commits as of 2026-11-20 (release v0.1.13, 2026-11-09); I haven't run claw-code.
+[claw-code](https://github.com/ultraworkers/claw-code) is an open-source coding agent written in Rust, modeled on Claude Code. Forge's sandbox was built from the same idea, with its own code. This comparison is from claw-code's code and commits as of 2026-12-01 (release v0.1.16, 2026-11-27); I haven't run claw-code.
 
-| | Forge 0.4.4 | claw-code v0.1.13 |
+| | Forge 0.4.5 | claw-code v0.1.16 |
 |---|---|---|
 | Permission levels | A rule for each resource, action and target (allow, ask or deny), plus three ready-made presets | Three fixed modes: read-only, workspace-write, danger-full-access |
 | Sandbox on macOS | Yes (Seatbelt), escape tests run for real | No, Linux only |
@@ -485,6 +486,8 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | `~/.ssh`, `~/.aws`, `~/.gnupg` | Hidden from commands, and denied by every preset | Not blocked by the sandbox |
 | Telling the model why something was blocked | The policy's reason, and a sandbox hint; on `main`, the hint names the protected files | Its permission checks give a reason, such as a path being outside the workspace |
 | Record of every permission decision | Yes, a local audit log | None found |
+| Secret check before a push | Yes: a key in an unpushed commit stops the push, whatever the model or policy | Not in the agent; a pre-push hook checks its own contributors' commits |
+| Files with Windows line endings (`\r\n`) | **`edit` fails on them**: the model writes `\n` and the match fails (checked 2026-12-01; not yet fixed) | `edit_file` matches them since v0.1.14 |
 | Several tool calls in one reply | In the model's order; reads next to each other run together. Before 0.4.3, commands ran before edits, found in the first Claude session | One at a time, in the model's order |
 | How a file is shown to the model | Numbered lines (`3→  text`). Before 0.4.4 the number was followed by two spaces, which a local model mistook for indentation | The file's text as it is, with its first line number given separately, so this confusion can't arise |
 | A local model's thinking | Kept out of the answer and the conversation, whether the server sends it separately or the model writes it into the reply ending with `</think>` (0.4.4) | Reasoning the server sends separately is kept, and sent back to DeepSeek models that require it; no handling of `</think>` written into the reply found |
@@ -493,7 +496,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Written in | TypeScript (Node.js) | Rust, one program to install |
 | Windows | Not supported by the sandbox; not tested | Supported |
 | Built-in tools | Files, search, shell, web, verify, sub-agents, memory | More, including notebook editing |
-| Community | New, one maintainer | 194,756 stars and 107,185 forks; releases every few days until v0.1.13 (2026-11-09), no commits since 2026-11-10 |
+| Community | New, one maintainer | About 194,700 stars and 107,000 forks; three releases since 2026-11-23 (v0.1.14–v0.1.16): Windows ARM builds, the line-ending fix, pricing tiers, custom request headers, and setup docs for many model gateways |
 
 **In short:** claw-code reaches further: more tools, Windows, and far more people using it, so more of it has been tried in practice. Forge goes further on control: per-rule permissions, a record of every decision, and a sandbox that also works on a Mac and protects its own rules. Forge has now run real sessions on Ollama and Claude, and its VS Code extension has run in VS Code; Xcode and a session with a model on Linux still haven't been run for real. Several of Forge's recent fixes (tool-call order, line numbers) were for things claw-code's simpler design never got wrong; see the next table.
 
@@ -508,7 +511,8 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Models | 15 providers | About 60, some free |
 | Where you use it | Terminal, VS Code, gRPC | Terminal, desktop apps, VS Code, JetBrains, browser, Discord and Telegram |
 | License | Apache 2.0 (MIT through 0.4.4) | AGPL v3 |
-| Community | New, one maintainer | About 74,700 stars |
+| Recent work | The push check, Apache 2.0, the Magnitude and FCC providers (0.4.5) | v6.19.65 (2026-11-30): fixes for thinking streams, sign-in for Claude background agents, Gemini and Antigravity support, safer installer downloads |
+| Community | New, one maintainer | About 75,400 stars |
 
 They work together: with `forge config set provider fcc`, Forge uses FCC's models and keeps its own policy and sandbox. See [Choosing a model](#choosing-a-model) for setup.
 
