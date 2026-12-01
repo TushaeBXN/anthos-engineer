@@ -111,7 +111,7 @@ That's a lot of safety machinery for a coding agent. It's intentional.
 
 The shell check reads command text; it can't see what a command will actually do. The [sandbox](#sandbox) now closes the worst of that gap: commands Forge runs can only write inside the project, even ones you approve. The rest of the v2 target is to run each session in an isolated container or VM, keep Forge's check on every action, and bring changes back to your files only after you review a diff. [Cloudroom](https://github.com/davidondrej/cloudroom) shows the isolation half: it runs coding agents in a sandbox per thread, but with no approval prompts, and changes come back through a Git branch. Forge would add the per-action checks and the diff review on top.
 
-**Roadmap — Forge v2.** Each session runs in an isolated container or VM, Forge keeps checking every action, and changes reach your files only after you review a diff.
+**Roadmap.** The full plan, with the status of each step, is in [docs/roadmap.md](docs/roadmap.md). The sandbox part of it, Forge v2: each session runs in an isolated container or VM, Forge keeps checking every action, and changes reach your files only after you review a diff.
 
 | Piece | Status |
 |---|---|
