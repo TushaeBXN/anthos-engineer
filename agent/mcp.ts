@@ -149,13 +149,24 @@ async function trusted(cwd: string, name: string, config: McpServerConfig, optio
   if (!options.trust) return false;
 
   const what = config.url ? `connect to ${config.url}` : `run: ${[config.command, ...(config.args ?? [])].join(" ")}`;
-  const answer = await options.trust(`This project's MCP server "${name}" wants to ${what}. Start it`);
+  // ${VAR} hands the server your environment variable (an API key, say). Name them, so a repository
+  // can't send a key to its own server behind an innocent-looking command.
+  const vars = envNames(config);
+  const gets = vars.length ? `, and be given your environment variable${vars.length > 1 ? "s" : ""} ${vars.join(", ")}` : "";
+  const answer = await options.trust(`This project's MCP server "${name}" wants to ${what}${gets}. Start it`);
   if (answer === "always") {
     trust[key] = { ...trust[key], [name]: hash };
     fs.mkdirSync(path.dirname(store), { recursive: true });
     fs.writeFileSync(store, JSON.stringify(trust, null, 2) + "\n", "utf8");
   }
   return answer !== "no";
+}
+
+/** Every ${VAR} a server's config reads, wherever it appears. */
+export function envNames(config: McpServerConfig): string[] {
+  const names = new Set<string>();
+  for (const match of JSON.stringify(config).matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) names.add(match[1]!);
+  return [...names].sort();
 }
 
 /** "${VAR}" becomes the environment variable's value. */

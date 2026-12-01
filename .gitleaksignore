@@ -1,0 +1,5 @@
+# Reviewed 2026-12-01: false positives in an old .env.example (upstream commits).
+# The NVIDIA key is empty (""); the rule matched into the next line. The Telegram value is a placeholder.
+95039bab1ff00207a4196535c8923ce5136afb0a:.env.example:generic-api-key:6
+eb19a69afd69e54a779d21528f9236486aec9cfc:.env.example:generic-api-key:24
+56635433ba53b2d8d9fb4066210eb0a66e345cee:.env.example:generic-api-key:51

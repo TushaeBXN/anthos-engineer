@@ -784,7 +784,7 @@ Each server's tools appear as `mcp__<server>__<tool>`. `/mcp` shows every server
 
 Tools the server marks read-only run in parallel; all others run one at a time.
 
-**A project's servers need your OK.** A `.forge/mcp.json` in a project starts commands on your machine, so a repository you clone can't run code just because you opened Forge in it. The first time, Forge shows the exact command and asks; "always" remembers it in `~/.forge/trusted-mcp.json` until that server's config changes. With no one at the keyboard (one-shot scripts, `forge serve`), untrusted project servers are skipped. A project can't replace one of your own servers by using the same name. Forge never writes to `.forge/`, so the model can't add servers either.
+**A project's servers need your OK.** A `.forge/mcp.json` in a project starts commands on your machine, so a repository you clone can't run code just because you opened Forge in it. The first time, Forge shows the exact command, names every environment variable the config would hand the server (`${VAR}`, such as an API key), and asks; "always" remembers it in `~/.forge/trusted-mcp.json` until that server's config changes. With no one at the keyboard (one-shot scripts, `forge serve`), untrusted project servers are skipped. A project can't replace one of your own servers by using the same name. Forge never writes to `.forge/`, so the model can't add servers either.
 
 MCP tools return text written by whoever runs the server. Treat it like any web page: it can contain instructions aimed at the model, which is one more reason the policy, not the model, decides what runs.
 
@@ -1135,7 +1135,7 @@ npm install -g forge-anthos-intelligence@latest
 - `FORGE_PROVIDER=anthropic forge` with Ollama saved in `~/.forgerc` now uses Claude's default model. Before, it asked Anthropic for your Ollama model and failed with "not found". Set `FORGE_MODEL` to choose another.
 - When the model asks for an edit and a command in one reply, the command now runs after the edit. Before, commands ran first, so tests could run against the old file.
 
-**Not yet released** (on `main`): the [Magnitude](https://github.com/magnitudedev/magnitude) provider (`forge config set provider magnitude`) and the [Free Claude Code](https://github.com/alishahryar1/free-claude-code) provider (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has.
+**Not yet released** (on `main`): the [Magnitude](https://github.com/magnitudedev/magnitude) provider (`forge config set provider magnitude`) and the [Free Claude Code](https://github.com/alishahryar1/free-claude-code) provider (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. Two fixes: sub-agents editing the same file at the same time no longer lose each other's edits (each file changes one edit at a time), and a project's MCP server prompt now names the environment variables it would get.
 
 **Updating from 0.4.3:**
 - **Update the VS Code extension to 0.1.1** (attached to the release). In 0.1.0, once Forge quit inside its terminal, the next question was typed into the shell left behind and ran as a command, outside Forge's policy and sandbox. Now the terminal runs only Forge and ends when it does.

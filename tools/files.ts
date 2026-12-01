@@ -6,6 +6,24 @@ import type { Tool } from "../agent/types.js";
 
 const MAX_READ_LINES = 2000;
 
+/**
+ * One change at a time per file. Sub-agents run in parallel and share the files: without this, two
+ * edits to one file can both read it, and the second write drops the first edit. Different files
+ * still change in parallel.
+ */
+const fileLocks = new Map<string, Promise<unknown>>();
+
+export function withFileLock<T>(file: string, change: () => Promise<T>): Promise<T> {
+  const previous = fileLocks.get(file) ?? Promise.resolve();
+  const next = previous.then(change, change);
+  const settled = next.catch(() => {});
+  fileLocks.set(file, settled);
+  void settled.then(() => {
+    if (fileLocks.get(file) === settled) fileLocks.delete(file);
+  });
+  return next;
+}
+
 export const read: Tool = {
   name: "read",
   description:
@@ -56,14 +74,16 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
     async run(input, cwd) {
       const file = path.resolve(cwd, String(input.path));
       const content = String(input.content);
-      const before = await fs.readFile(file, "utf8").catch(() => null);
-      undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
-      await fs.mkdir(path.dirname(file), { recursive: true });
-      await fs.writeFile(file, content, "utf8");
-      return {
-        output: `${before === null ? "Created" : "Replaced"} ${input.path}`,
-        lines: { file: String(input.path), ...countChangedLines(before ?? "", content) },
-      };
+      return withFileLock(file, async () => {
+        const before = await fs.readFile(file, "utf8").catch(() => null);
+        undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
+        await fs.mkdir(path.dirname(file), { recursive: true });
+        await fs.writeFile(file, content, "utf8");
+        return {
+          output: `${before === null ? "Created" : "Replaced"} ${input.path}`,
+          lines: { file: String(input.path), ...countChangedLines(before ?? "", content) },
+        };
+      });
     },
   };
 
@@ -88,29 +108,32 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
       const file = path.resolve(cwd, String(input.path));
       const oldText = String(input.old_string);
       const newText = String(input.new_string);
-      const before = await fs.readFile(file, "utf8");
-      undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
+      return withFileLock(file, async () => {
+        const before = await fs.readFile(file, "utf8");
 
-      const found = before.split(oldText).length - 1;
-      if (oldText === "" || found === 0) {
-        return { output: `old_string was not found in ${input.path}. ${nearMiss(before, oldText)}`, isError: true };
-      }
-      if (found > 1 && input.replace_all !== true) {
+        const found = before.split(oldText).length - 1;
+        if (oldText === "" || found === 0) {
+          return { output: `old_string was not found in ${input.path}. ${nearMiss(before, oldText)}`, isError: true };
+        }
+        if (found > 1 && input.replace_all !== true) {
+          return {
+            output: `old_string appears ${found} times in ${input.path}. Add surrounding lines to make it unique, or set replace_all.`,
+            isError: true,
+          };
+        }
+
+        // split/join rather than replace(): "$" in new_string must stay literal.
+        const after = input.replace_all === true
+          ? before.split(oldText).join(newText)
+          : before.replace(oldText, () => newText);
+        // Only a change that happens gets an undo step.
+        undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
+        await fs.writeFile(file, after, "utf8");
         return {
-          output: `old_string appears ${found} times in ${input.path}. Add surrounding lines to make it unique, or set replace_all.`,
-          isError: true,
+          output: `Edited ${input.path} (${found} replacement${found === 1 ? "" : "s"})`,
+          lines: { file: String(input.path), ...countChangedLines(before, after) },
         };
-      }
-
-      // split/join rather than replace(): "$" in new_string must stay literal.
-      const after = input.replace_all === true
-        ? before.split(oldText).join(newText)
-        : before.replace(oldText, () => newText);
-      await fs.writeFile(file, after, "utf8");
-      return {
-        output: `Edited ${input.path} (${found} replacement${found === 1 ? "" : "s"})`,
-        lines: { file: String(input.path), ...countChangedLines(before, after) },
-      };
+      });
     },
   };
 

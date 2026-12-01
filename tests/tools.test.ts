@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { bash } from "../tools/bash.js";
-import { countChangedLines, edit, nearMiss, read, write } from "../tools/files.js";
+import { countChangedLines, edit, makeWriteTools, nearMiss, read, write } from "../tools/files.js";
+import { UndoStack } from "../agent/undo.js";
 import { glob, grep } from "../tools/search.js";
 
 function project(files: Record<string, string>): string {
@@ -79,6 +80,26 @@ describe("edit", () => {
     const cwd = project({ "a.ts": "price\n" });
     await edit.run({ path: "a.ts", old_string: "price", new_string: "$& and $1" }, cwd);
     assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), "$& and $1\n");
+  });
+
+  test("edits to one file at the same time (parallel sub-agents) all land", async () => {
+    const lines = Array.from({ length: 20 }, (_, i) => `line ${i}`);
+    const cwd = project({ "a.ts": lines.join("\n") + "\n" });
+    const results = await Promise.all(
+      lines.map((line) => edit.run({ path: "a.ts", old_string: `${line}\n`, new_string: `${line} done\n` }, cwd)),
+    );
+    assert.ok(results.every((r) => !r.isError));
+    assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), lines.map((l) => `${l} done`).join("\n") + "\n");
+  });
+
+  test("a failed edit leaves no undo step", async () => {
+    const undo = new UndoStack();
+    const tools = makeWriteTools(undo);
+    const cwd = project({ "a.ts": "hello\n" });
+    await tools.edit.run({ path: "a.ts", old_string: "goodbye", new_string: "x" }, cwd);
+    assert.equal(undo.size, 0);
+    await tools.edit.run({ path: "a.ts", old_string: "hello", new_string: "hi" }, cwd);
+    assert.equal(undo.size, 1);
   });
 });
 
