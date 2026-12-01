@@ -6,7 +6,7 @@
 
 [![npm](https://img.shields.io/npm/v/forge-anthos-intelligence?style=for-the-badge&logo=npm&color=cb3837)](https://www.npmjs.com/package/forge-anthos-intelligence)
 [![Release](https://img.shields.io/github/v/release/TushaeBXN/anthos-engineer?style=for-the-badge&logo=github)](https://github.com/TushaeBXN/anthos-engineer/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=for-the-badge)](https://www.apache.org/licenses/LICENSE-2.0)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js 22+](https://img.shields.io/badge/Node.js-22+-339933.svg?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org/)
 
@@ -453,7 +453,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Safety | A policy check on every action, an audit log, an OS sandbox, a secret check before every push | Isolation per sandbox; no per-action policy found |
 | Models | 15 providers, including free local ones (Ollama, Magnitude) | Whatever each agent uses |
 | Cost | Free | Free tier, then paid plans for cloud use |
-| License | MIT | Apache 2.0 |
+| License | Apache 2.0 (MIT through 0.4.4) | Apache 2.0 |
 | Releases | 7 so far | 178 desktop releases, often more than one a day |
 | Community | New, one maintainer | About 2,000 stars |
 
@@ -495,7 +495,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Safety | Per-rule policy, audit log, OS sandbox, protected policy and git files, secret check before every push | Depends on the agent you run through it |
 | Models | 15 providers | About 60, some free |
 | Where you use it | Terminal, VS Code, gRPC | Terminal, desktop apps, VS Code, JetBrains, browser, Discord and Telegram |
-| License | MIT | AGPL v3 |
+| License | Apache 2.0 (MIT through 0.4.4) | AGPL v3 |
 | Community | New, one maintainer | About 74,700 stars |
 
 They work together: with `forge config set provider fcc`, Forge uses FCC's models and keeps its own policy and sandbox. See [Choosing a model](#choosing-a-model) for setup.
@@ -1164,7 +1164,7 @@ npm install -g forge-anthos-intelligence@latest
 - `FORGE_PROVIDER=anthropic forge` with Ollama saved in `~/.forgerc` now uses Claude's default model. Before, it asked Anthropic for your Ollama model and failed with "not found". Set `FORGE_MODEL` to choose another.
 - When the model asks for an edit and a command in one reply, the command now runs after the edit. Before, commands ran first, so tests could run against the old file.
 
-**Not yet released** (on `main`): the [Magnitude](https://github.com/magnitudedev/magnitude) provider (`forge config set provider magnitude`) and the [Free Claude Code](https://github.com/alishahryar1/free-claude-code) provider (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. A secret check before every push: commits about to be pushed are scanned for keys, and a push with one is refused (see [Secret check before every push](#secret-check-before-every-push)). Two fixes: sub-agents editing the same file at the same time no longer lose each other's edits (each file changes one edit at a time), and a project's MCP server prompt now names the environment variables it would get.
+**Not yet released** (on `main`): the license changes from MIT to [Apache 2.0](#license). Also the [Magnitude](https://github.com/magnitudedev/magnitude) provider (`forge config set provider magnitude`) and the [Free Claude Code](https://github.com/alishahryar1/free-claude-code) provider (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. A secret check before every push: commits about to be pushed are scanned for keys, and a push with one is refused (see [Secret check before every push](#secret-check-before-every-push)). Two fixes: sub-agents editing the same file at the same time no longer lose each other's edits (each file changes one edit at a time), and a project's MCP server prompt now names the environment variables it would get.
 
 **Updating from 0.4.3:**
 - **Update the VS Code extension to 0.1.1** (attached to the release). In 0.1.0, once Forge quit inside its terminal, the next question was typed into the shell left behind and ran as a command, outside Forge's policy and sandbox. Now the terminal runs only Forge and ends when it does.
@@ -1260,7 +1260,9 @@ npm deprecate forge-anthos-intelligence@0.0.0-stage "Placeholder version, not a 
 
 ## License
 
-MIT — Brian Tushae Thomas / Anthos Intelligence
+[Apache License 2.0](LICENSE) — Brian Tushae Thomas / Anthos Intelligence. See [NOTICE](NOTICE).
+
+Forge moved from MIT to Apache 2.0 after 0.4.4. Apache 2.0 is just as free to use, change and share, and adds an explicit patent grant: everyone who contributes code also grants a license to any of their patents it uses. Versions 0.4.4 and earlier stay under MIT for anyone who has them.
 
 ### Origins
 

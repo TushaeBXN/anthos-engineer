@@ -21,7 +21,7 @@
     "type": "git",
     "url": "git+https://github.com/TushaeBXN/anthos-engineer.git"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "author": "Brian Tushae Thomas / Anthos Intelligence",
   "type": "module",
   "engines": {
@@ -36,7 +36,8 @@
     "!dist/**/*.map",
     "grpc/forge.proto",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsc",
