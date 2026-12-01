@@ -460,12 +460,14 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 ### Compared with Cloudroom
 
-[Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, OpenCode, Antigravity and others) in isolated sandboxes: on your Mac, in its cloud, or on your own server, with threads that move between them ("Teleport") and a phone app. This is from its repository and releases as of 2026-12-01 (desktop app v179, core 0.1.136); Cloudroom hasn't been run here.
+[Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, OpenCode, Antigravity and others) in isolated sandboxes: on your Mac, in its cloud, or on your own server, with threads that move between them ("Teleport") and a phone app. This is from its repository and releases as of 2026-12-01 (desktop app v179, core 0.1.137; v180 was being published); Cloudroom hasn't been run here.
 
-| | Forge 0.4.5 | Cloudroom v179 |
+| | Forge 0.4.5 + `main` | Cloudroom v179 |
 |---|---|---|
 | What it is | Its own coding agent | Runs other agents in sandboxes |
 | Where it runs | Your machine | Your Mac, its cloud, or your own server; a phone app |
+| Isolation | On request: [`--isolated`](#isolated-sessions) (a copy of the project) or [`--container`](#containers) (commands in Docker), every action still checked (on `main`) | Every session, by default, locally or in its cloud |
+| Bringing changes back | Not yet from Forge: you copy them, using the `diff` Forge prints. Review-and-apply is next | A Git branch per thread; `room-cli thread teleport` moves a thread between cloud and local |
 | App | Terminal and VS Code | Desktop app for macOS, Linux and Windows; phone app |
 | Safety | A policy check on every action, an audit log, an OS sandbox for commands, [isolated sessions](#isolated-sessions) in a copy of the project, optionally with commands in a [container](#containers) (on `main`), a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
 | Models | 15 providers, including free local ones (Ollama, Magnitude, FCC) | Whatever each agent uses |
@@ -474,7 +476,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Releases | 8 in total | 179 desktop releases, often more than one a day |
 | Community | New, one maintainer | About 2,080 stars, 348 forks |
 
-**Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes.
+**Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes. Later on 2026-12-01, Forge added `--isolated` and `--container` and fixed `edit` on Windows line endings (on `main`), and Cloudroom released core 0.1.137: steadier Hermes in its cloud, `room-cli thread teleport`, and clearer errors in Loops.
 
 **In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The isolation gap is narrowing: on `main`, [`forge --isolated`](#isolated-sessions) runs a whole session in a copy of the project and [`--container`](#containers) runs its commands in Docker, with every action still checked; Cloudroom isolates every session by default, in the cloud too. Next for Forge is reviewing and applying the copy's changes (step 6 of the [roadmap](docs/roadmap.md)). The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
 
