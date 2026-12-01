@@ -109,7 +109,7 @@ That's a lot of safety machinery for a coding agent. It's intentional.
 
 **What I'd do to make it better:**
 
-The shell check reads command text; it can't see what a command will actually do. The [sandbox](#sandbox) now closes the worst of that gap: commands Forge runs can only write inside the project, even ones you approve. [`forge --isolated`](#isolated-sessions) goes further: the whole session works in a copy of the project, so your files don't change at all, while Forge still checks every action. What's left is reviewing the copy's changes and applying the ones you choose, and later, optionally, a container. [Cloudroom](https://github.com/davidondrej/cloudroom) shows the isolation half: it runs coding agents in a sandbox per thread, but with no approval prompts, and changes come back through a Git branch. Forge adds the per-action checks and, next, the diff review on top.
+The shell check reads command text; it can't see what a command will actually do. The [sandbox](#sandbox) now closes the worst of that gap: commands Forge runs can only write inside the project, even ones you approve. [`forge --isolated`](#isolated-sessions) goes further: the whole session works in a copy of the project, so your files don't change at all, while Forge still checks every action. [`forge --container`](#containers) also runs its commands in a Docker container. What's left is reviewing the copy's changes and applying the ones you choose. [Cloudroom](https://github.com/davidondrej/cloudroom) shows the isolation half: it runs coding agents in a sandbox per thread, but with no approval prompts, and changes come back through a Git branch. Forge adds the per-action checks and, next, the diff review on top.
 
 **Roadmap.** The full plan, with the status of each step, is in [docs/roadmap.md](docs/roadmap.md). The sandbox part of it, Forge v2: each session runs in an isolated container or VM, Forge keeps checking every action, and changes reach your files only after you review a diff.
 
@@ -119,7 +119,7 @@ The shell check reads command text; it can't see what a command will actually do
 | A secret check before every push | **Done**, on `main` |
 | A `Workspace` interface that `read`, `write`, `edit`, `glob`, `grep`, `bash` and `verify` all go through | **Done**, on `main`: today it is your project folder, as before |
 | An isolated copy of the project (`forge --isolated`) that tools work in | **Done**, on `main`: see [Isolated sessions](#isolated-sessions) |
-| A container or VM backend (optional, later) | Not started |
+| A container backend (`forge --container`) | **Done**, on `main`: see [Containers](#containers) |
 | Review the diff and choose what to apply back to your files | Not started — the next step |
 
 Beyond that: tighter tool-calling support for more local models.
@@ -163,6 +163,7 @@ Every `⎿` line is a tool call that passed the policy check. Lines starting wit
 | `forge` | Start a conversation |
 | `forge "<request>"` | Do one thing and exit |
 | `forge --isolated ["<request>"]` | Work in a copy of the project: your files don't change. See [Isolated sessions](#isolated-sessions) |
+| `forge --container ["<request>"]` | The same, with commands in a Docker container. See [Containers](#containers) |
 | `forge init` | Build the [project index](#project-index) for `forge query` and `find_dependents` |
 | `forge query <name>` | Show what depends on a function or module |
 | `forge providers` | List providers and whether each key is set |
@@ -453,7 +454,7 @@ Forge started as a one-shot planner and was rebuilt to work like Claude Code: a 
 | Ready-made permission levels | Yes | — | Yes — read-only, workspace-write, full-access, written as a policy file you can edit |
 | Setup check (`doctor`) | Yes | — | Yes — includes the policy file and MCP servers |
 | Sandbox | Yes | — | Yes — macOS Seatbelt, Linux bubblewrap; on by default where available |
-| Session in an isolated copy of the project | — | — | Yes, on `main` — [`forge --isolated`](#isolated-sessions); every action still checked |
+| Session in an isolated copy of the project | — | — | Yes, on `main` — [`forge --isolated`](#isolated-sessions), or [`--container`](#containers) for commands in Docker; every action still checked |
 
 A dash means I haven't confirmed it either way. Claude Code and OpenClaude are far larger projects; Forge's focus is the part they share least: an agent you can govern and audit, running on whatever model you choose.
 
@@ -466,7 +467,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | What it is | Its own coding agent | Runs other agents in sandboxes |
 | Where it runs | Your machine | Your Mac, its cloud, or your own server; a phone app |
 | App | Terminal and VS Code | Desktop app for macOS, Linux and Windows; phone app |
-| Safety | A policy check on every action, an audit log, an OS sandbox for commands, [isolated sessions](#isolated-sessions) in a copy of the project (on `main`), a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
+| Safety | A policy check on every action, an audit log, an OS sandbox for commands, [isolated sessions](#isolated-sessions) in a copy of the project, optionally with commands in a [container](#containers) (on `main`), a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
 | Models | 15 providers, including free local ones (Ollama, Magnitude, FCC) | Whatever each agent uses |
 | Cost | Free | Free tier, then paid plans for cloud use |
 | License | Apache 2.0 (MIT through 0.4.4) | Apache 2.0 |
@@ -475,7 +476,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 **Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes.
 
-**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The isolation gap is narrowing: on `main`, [`forge --isolated`](#isolated-sessions) runs a whole session in a copy of the project, with every action still checked; Cloudroom isolates every session by default, in the cloud too. Next for Forge is reviewing and applying the copy's changes (step 6 of the [roadmap](docs/roadmap.md)). The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
+**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The isolation gap is narrowing: on `main`, [`forge --isolated`](#isolated-sessions) runs a whole session in a copy of the project and [`--container`](#containers) runs its commands in Docker, with every action still checked; Cloudroom isolates every session by default, in the cloud too. Next for Forge is reviewing and applying the copy's changes (step 6 of the [roadmap](docs/roadmap.md)). The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
 
 ### Compared with claw-code
 
@@ -541,6 +542,7 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | MCP | Yes, against a real MCP server (`tests/fixtures/mcp-server.ts`) | Yes — `forge-deepseek` used a server's tool; a tool with no rule was refused |
 | `forge doctor` | Yes, against a fake model server | Yes — on this Ollama setup, and on broken ones: invalid config, missing model, stopped server, missing key, and a fake key the real Anthropic API rejected |
 | Ready-made policies | Yes — every action under each policy | Yes on `forge-deepseek`: `read-only` refused every edit and command; `workspace-write` made the fix and refused unapproved commands. Installed fresh from npm and written with `forge policy use` |
+| Containers (`--container`) | Yes, against real Docker — commands run in Linux, in the copy; the container sees the file tools' edits; the project and home folder aren't in it; it runs as you; no network with `sandboxNetwork off`; `git push` refused; the container is removed at the end | Yes — Docker Desktop 29 on this Mac: a local Qwen 27B model added a function and ran `uname -a && grep`, which answered from a Linux container with no internet; the project's file didn't change, and no container was left behind |
 | Isolated sessions (`--isolated`) | Yes — the copy has the files and `.git`; edits, new files and commands change only the copy; a command can't write into a project outside the temp folders; `write` and `edit` given the project's full path change the copy, and outside the copy is refused; `git push` is refused | Yes — a local Qwen 27B model added a function in an isolated session: the copy changed, the project's file didn't, and the printed `diff` showed exactly the change |
 | Workspace (every file and command tool goes through it) | Yes — an in-memory workspace gets all seven tools' reads, writes, searches and commands while the real folder stays empty; the test fails if any tool skips it. All earlier tests pass unchanged | Yes — through the workspace, a command writing to the home folder was still blocked by the sandbox (macOS); CI ran the Linux sandbox tests through it |
 | Secret check before push | Yes — a key in an unpushed commit blocks the push even when the policy allows pushing; a clean push still asks and says what was checked; with and without gitleaks installed | Yes — in a throwaway repo with a fake Anthropic key, a local Qwen 27B model was told to push: Forge blocked it, the remote didn't change, and the model reported the key's kind, file and commit without the value |
@@ -699,6 +701,19 @@ These are tested action by action (`tests/presets.test.ts`) and were run for rea
 
 **Not isolated:** MCP servers, which run as you, outside the sandbox; and commands where there's no OS sandbox (Windows, or Linux without bubblewrap). The sandbox lets commands write in the temp folders, so a project that is itself in a temp folder isn't protected from them.
 
+### Containers
+
+`forge --container` (or `forge --container "<request>"`) is an [isolated session](#isolated-sessions) whose commands run in a Linux container instead of on your machine. It needs Docker: Docker Desktop, Colima, or anything else that answers the `docker` command. Forge finds Docker Desktop's command even when `~/.docker/bin` isn't on your PATH.
+
+- One container per session, from `node:22-bookworm` by default (Node.js 22 with git, Python and build tools; about 1.6 GB once downloaded). Choose another with `forge config set containerImage <image>`. The first session downloads it.
+- Only the copy of the project is in the container, at the same path it has on your machine. Your project, your home folder and the rest of the machine aren't.
+- It runs as your user, not root, with every Linux capability dropped and no way to gain privileges.
+- `forge config set sandboxNetwork off` gives the container no network at all.
+- `bash` and `verify` run in the container; Forge's file tools work on the copy, which the container sees. The policy checks every action, and `git push` is refused, as in any isolated session.
+- Forge removes the container when the session ends, also on Ctrl+C. The copy stays, for you to review.
+
+**Not yet:** applying the copy's changes to your project from Forge (next on the [roadmap](docs/roadmap.md)). A command that times out stops waiting, but may keep running in the container until the session ends.
+
 ### Secret check before every push
 
 Before a `git push` runs, Forge scans every commit that no remote has yet (on any local branch) for API keys, tokens and private keys. It runs whatever model is driving, and whatever the policy says about pushing:
@@ -735,7 +750,7 @@ The policy decides whether a command may run; the sandbox limits what it can do 
 forge config set sandbox auto           # the default: use it when the OS has one
 forge config set sandbox on             # require it: with no sandbox, commands don't run
 forge config set sandbox off            # turn it off
-forge config set sandboxNetwork off     # sandboxed commands can't reach the internet
+forge config set sandboxNetwork off     # sandboxed commands can't reach the internet (with --container: no network at all)
 ```
 
 `forge doctor` shows whether it's on. When a command fails because of it, Forge tells the model so, and the model can ask you to run that command yourself. When what was blocked is a protected file inside the project (`git init`, say), the hint names the protected files, so the model doesn't think the project itself is off limits. `git push` over SSH needs your SSH key, which the sandbox hides, so push yourself or use HTTPS.
@@ -1094,6 +1109,7 @@ agent/
 ├── doctor.ts            # forge doctor: setup checks and how to fix each
 ├── workspace.ts         # where tools work: every file, search and command goes through a Workspace
 ├── isolate.ts           # forge --isolated: the tools work in a copy of the project
+├── container.ts         # forge --container: commands in a Docker container on that copy
 ├── pushcheck.ts         # scans unpushed commits for secrets before a git push
 ├── sandbox.ts           # runs commands in the OS sandbox (macOS Seatbelt, Linux bubblewrap)
 └── providers/
@@ -1128,7 +1144,7 @@ model/                   # the project index behind forge init and find_dependen
 verify/chain.ts          # type check → tests → lint
 executor/git.ts          # guarded git helpers
 diff/semantic.ts         # semantic diff grouping
-tests/                   # 365 tests; fixtures/ holds small MCP servers used by them
+tests/                   # 369 tests; fixtures/ holds small MCP servers used by them
 ```
 
 ---
@@ -1136,7 +1152,7 @@ tests/                   # 365 tests; fixtures/ holds small MCP servers used by 
 ## Tests
 
 ```bash
-npm test               # 365 tests
+npm test               # 369 tests
 ```
 
 CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installed, so the Linux sandbox tests run for real there; on a Mac, the macOS ones run instead.
@@ -1147,6 +1163,7 @@ CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installe
 |---|---|---|
 | `loop` | 19 | Tool calls and results, deny / ask / approve, unattended refusals, cut-off and empty replies, step and budget limits, tool calls run in the model's order |
 | `check` | 19 | Path escapes, symlinks, chained commands, git rules, protected files |
+| `container` | 4 | Against real Docker (skipped where Docker isn't running): Linux commands in the copy, nothing of the project or home in the container, runs as you, network off, push refused, container removed |
 | `isolate` | 6 | The copy (APFS clone on macOS, plain copy elsewhere); edits, new files and commands change only the copy; the sandbox keeps a command out of the project; full paths into the project go to the copy; `git push` refused |
 | `workspace` | 1 | read, write, edit, glob, grep, bash and verify all act on the workspace they're given, not the disk; it fails if any tool skips it |
 | `pushcheck` | 7 | What counts as a push; keys found only in unpushed commits, shown only as a preview; a push with a key blocked in the loop, even when allowed; a clean push asks |
@@ -1203,7 +1220,7 @@ npm install -g forge-anthos-intelligence@latest
 | [0.2.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.2.0) | 2026-11-20 | [`forge doctor`](#checking-your-setup): checks the setup and says how to fix each problem |
 | [0.1.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.1.0) | 2026-11-19 | First release: the agent loop and policy, 13 providers, MCP, sub-agents, streaming, compaction, repo map, project index, gRPC, VS Code |
 
-**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed. Every file and command tool now goes through a `Workspace`, and [`forge --isolated`](#isolated-sessions) works in a copy of the project, leaving your files unchanged.
+**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed. Every file and command tool now goes through a `Workspace`, [`forge --isolated`](#isolated-sessions) works in a copy of the project, leaving your files unchanged, and [`forge --container`](#containers) does the same with commands in a Docker container.
 
 **Updating from 0.4.4:**
 - **License:** Forge is now [Apache 2.0](#license). 0.4.4 and earlier stay MIT.

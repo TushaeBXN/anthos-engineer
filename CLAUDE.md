@@ -55,6 +55,7 @@ Requires Node.js 22+. Choose a model once with `npx tsx cli/index.ts config set 
 | `agent/pushcheck.ts` | Scans unpushed commits for secrets before a `git push`; the loop refuses the push if any are found |
 | `agent/workspace.ts` | Where tools work: files, searches and commands go through a `Workspace`. Today only the host (the project folder, commands in the OS sandbox) |
 | `agent/isolate.ts` | `forge --isolated`: copy the project, and a workspace that keeps file tools in the copy |
+| `agent/container.ts` | `forge --container`: a Docker container on the isolated copy; finds the docker command |
 | `agent/sandbox.ts` | Runs commands in the OS sandbox: macOS Seatbelt, Linux bubblewrap; sets aside protected paths a command created |
 | `agent/doctor.ts` | `forge doctor`: setup checks, each with a fix; writes nothing, never prints a key |
 | `agent/providers/anthropic.ts` | Anthropic SDK |

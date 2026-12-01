@@ -5,6 +5,7 @@
  *   forge                 Start a conversation
  *   forge "<request>"     Do one thing and exit
  *   forge --isolated ...  Work in a copy of the project; the project doesn't change
+ *   forge --container ... The same, with commands in a Docker container
  *   forge doctor          Check the setup
  *   forge policy          Ready-made policies for forge.policy.yaml
  *   forge init            Index the project, for find_dependents
@@ -20,9 +21,12 @@ import { confirm, printHeader, printStatus, prompt, statusLine, terminal } from 
 import { runCommand, type CommandContext } from "./commands.js";
 import { VERSION } from "../agent/version.js";
 import { isolatedCopy, type IsolatedCopy } from "../agent/isolate.js";
+import { containerSession, type ContainerSession } from "../agent/container.js";
 
-/** Set by --isolated: the copy the tools work in. Otherwise they work in the current folder. */
+/** Set by --isolated or --container: the copy the tools work in. Otherwise they work in the current folder. */
 let isolated: IsolatedCopy | undefined;
+/** Set by --container: the container commands run in. */
+let container: ContainerSession | undefined;
 const root = () => isolated?.copy ?? process.cwd();
 const newAgent = (mcp: McpConnection) => createAgent(root(), undefined, mcp.tools, isolated?.workspace);
 
@@ -32,8 +36,10 @@ function isolatedNote(when: "start" | "end"): void {
   if (when === "start") {
     terminal.note(`Isolated: working in a copy of this project (${isolated.method === "clone" ? "an APFS clone" : "a copy"}). Your files won't change.`);
     terminal.note(`Copy: ${isolated.copy}`);
+    if (container) terminal.note(`Container: commands run in ${container.name} (${container.image}), internet ${container.network ? "on" : "off"}`);
     return;
   }
+  if (container) void container.close();
   terminal.note(`Isolated session: the changes are in ${isolated.copy}; your project is unchanged.`);
   terminal.note(`See them: diff -ru --exclude=.git --exclude=node_modules "${isolated.project}" "${isolated.copy}"`);
 }
@@ -42,6 +48,7 @@ const HELP = `
   forge                          Start a conversation
   forge "<request>"              Do one thing and exit
   forge --isolated ["<request>"] Work in a copy of the project: your files don't change
+  forge --container ["<request>"] The same, with commands in a Docker container
   forge doctor [--json]          Check the setup and say how to fix what's wrong
   forge providers                List providers and the key each needs
   forge policy                   List the ready-made policies
@@ -54,7 +61,7 @@ const HELP = `
   forge --version                Show the version
 
   Keys: provider  model  baseUrl  budget  context  priceInput  priceOutput  repoMap  compactAt
-        sandbox (auto|on|off)  sandboxNetwork (on|off)
+        sandbox (auto|on|off)  sandboxNetwork (on|off)  containerImage
   Example: forge config set provider ollama
            forge config set model forge-deepseek
 `;
@@ -246,13 +253,19 @@ async function query(name: string): Promise<void> {
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-  // --isolated comes before the request: forge --isolated, or forge --isolated "<request>".
-  if (argv[0] === "--isolated") {
-    argv.shift();
+  // --isolated or --container comes before the request: forge --isolated, or forge --container "<request>".
+  if (argv[0] === "--isolated" || argv[0] === "--container") {
+    const flag = argv.shift();
     if (argv[0] !== undefined && !argv[0].includes(" ") && ["init", "providers", "doctor", "policy", "serve", "config", "query"].includes(argv[0])) {
-      throw new Error(`--isolated is for conversations and requests, not "forge ${argv[0]}".`);
+      throw new Error(`${flag} is for conversations and requests, not "forge ${argv[0]}".`);
     }
-    isolated = isolatedCopy(process.cwd());
+    if (flag === "--container") {
+      terminal.note("Starting a container (the first time downloads its image)…");
+      container = containerSession(process.cwd());
+      isolated = container;
+    } else {
+      isolated = isolatedCopy(process.cwd());
+    }
   }
   const [command, ...rest] = argv;
 

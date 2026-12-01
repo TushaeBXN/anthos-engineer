@@ -102,6 +102,8 @@ export interface ForgeRc {
   sandbox?: string;
   /** Whether sandboxed commands may reach the internet ("on" or "off"); this machine is always reachable. */
   sandboxNetwork?: string;
+  /** The image `forge --container` runs commands in. */
+  containerImage?: string;
 }
 
 const RC_PATH = process.env["FORGE_RC"] ?? path.join(os.homedir(), ".forgerc");
@@ -217,6 +219,13 @@ export function sandboxSettings(env: Record<string, string | undefined> = proces
   const network = (env["FORGE_SANDBOX_NETWORK"] || rc.sandboxNetwork || "on").toLowerCase();
   return { mode, network: network !== "off" && network !== "false" && network !== "0" };
 }
+
+/** The image for forge --container: FORGE_CONTAINER_IMAGE, then ~/.forgerc, then the official Node.js 22 image (it has git, Python and build tools). */
+export function containerImage(env: Record<string, string | undefined> = process.env): string {
+  return env["FORGE_CONTAINER_IMAGE"] || readRc().containerImage || DEFAULT_CONTAINER_IMAGE;
+}
+
+export const DEFAULT_CONTAINER_IMAGE = "node:22-bookworm";
 
 /** How many tokens the repo map may use: FORGE_REPO_MAP, then ~/.forgerc, then 1024. */
 export function repoMapBudget(env: Record<string, string | undefined> = process.env): number {
