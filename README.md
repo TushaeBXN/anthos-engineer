@@ -515,7 +515,7 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | Feature | Tests | Run for real |
 |---|---|---|
 | Agent loop, policy, audit, undo | Yes | Yes, on `forge-deepseek` |
-| `forge --version`, unknown options | Yes — the version matches `package.json`; a misspelled flag is an error, not a request | Yes — 0.4.3 installed fresh from npm printed `0.4.3` and refused `--bogus` |
+| `forge --version`, unknown options | Yes — the version matches `package.json`; a misspelled flag is an error, not a request | Yes — 0.4.5 installed fresh from npm printed `0.4.5` and refused `--bogus`; the package holds the Apache 2.0 `LICENSE`, `NOTICE` and the push check. Earlier, 0.4.3 printed `0.4.3` and refused `--bogus` |
 | Web search and fetch | Yes, including a local server for redirects | Yes — live search, live fetch, and a deny rule blocking a host |
 | Repo map | Yes | Yes — answered a code question from the map alone |
 | Project index | Yes — imports of every kind, methods, constructors, interfaces, name clashes | Yes — indexed Forge itself: 30 methods, 236 call links, none pointing at nothing |
@@ -543,7 +543,7 @@ An outside review raised seven issues. Each was checked against the code and CI;
 | Sub-agents editing one file | Real: two parallel edits to one file could both read it, and the second save dropped the first | **Fixed, tested.** One change at a time per file; different files still in parallel. A failed edit no longer adds an undo step |
 | MCP security | Calls go through the policy and the audit log; a server's "read-only" claim only affects ordering. Gap: a project's config could pass your environment variables (an API key) to a server without the trust prompt saying so | **Fixed, tested.** The prompt names them. MCP servers still run outside the sandbox |
 | Magnitude and FCC | Tested only against stand-ins; neither runs here | **Needs the real services** |
-| Release info | package.json, npm, tag and release all say 0.4.4; the new providers are marked unreleased | **In sync** |
+| Release info | package.json, npm, tag and release all say 0.4.4; the new providers are marked unreleased | **In sync.** Since released together as 0.4.5 |
 | Dependabot PRs | Actions update (#11) is low risk. The npm group (#10) bundles three majors: Anthropic SDK 1.x, TypeScript 7, `@types/node` 26 (Forge targets Node 22). Dependency review failed on both because the repo's Dependency graph was off | **Not merged.** Take #11; split #10 |
 | What's been tested | Already separated real runs from stand-ins (table above) | **No change needed** |
 
@@ -1246,8 +1246,8 @@ For maintainers. Publishing to npm needs two-factor authentication on the npm ac
 
    ```bash
    git tag v0.2.0 && git push origin v0.2.0   # the commit you published
-   gh release download v0.1.0 -p "forge-vscode-*.vsix"
-   gh release create v0.2.0 --verify-tag --title "Forge v0.2.0" --notes-file notes.md forge-vscode-0.1.0.vsix
+   gh release download -p "forge-vscode-*.vsix"   # from the latest release; if the extension changed, package it with vsce instead
+   gh release create v0.2.0 --verify-tag --title "Forge v0.2.0" --notes-file notes.md forge-vscode-*.vsix
    ```
 
 5. **Check it.** npm keeps a local copy of package information, so ask the registry directly:
@@ -1270,6 +1270,8 @@ npm deprecate forge-anthos-intelligence@0.0.0-stage "Placeholder version, not a 
 ```
 
 `npm view forge-anthos-intelligence@0.0.0-stage deprecated` prints the warning if it worked.
+
+**If `npm publish` seems to fail but you're not sure.** Ask the registry before trying again: `npm view forge-anthos-intelligence version --prefer-online`. Publishing 0.4.5, npm's log showed a 401 (the request that asked for the 2FA code) followed by a 202 (accepted), and the version appeared within a minute.
 
 **If npm says 404 or 401.** For an account change such as `npm publish` or `npm deprecate`, a `404 Not Found` usually means you're signed out, not that the package is missing; npm sign-ins expire. Check with `npm whoami`, and if it fails, run `npm login`. Press Enter when it asks, so it opens the browser, and approve there: signing in on the npm website alone doesn't sign in the command.
 
