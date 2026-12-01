@@ -555,6 +555,8 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 
 ### Audit, 2026-12-01
 
+A follow-up review (also 2026-12-01) raised six items. Two were based on stale data: the secret-scan `|| true` and the 0.5.0 version mismatch were both already resolved. One was real: the Cloudroom comparison table still read "13 providers" after Magnitude and FCC were added in 0.4.5. Fixed in `f3133bb`. The remaining three (Magnitude/FCC untested in real runs, sub-agent file concurrency, MCP isolation) are documented known limitations; the reviewer's own conclusion was that they are not release blockers.
+
 An outside review raised seven issues. Each was checked against the code and CI; fixes are in `c044cac`. The secret-scan finding led to a new feature in `d357cb9`: Forge now checks for secrets itself before any push, whatever model is driving ([details](#secret-check-before-every-push)).
 
 | Issue | Finding | Status |
