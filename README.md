@@ -403,6 +403,7 @@ Forge is one loop:
 - Sub-agents running in parallel can edit the same file: each edit now lands (one change at a time per file), but a sub-agent that rewrites a whole file from an old read can still overwrite another's change. Use parallel tasks for separate files or read-only work
 - The audit log records which MCP server and tool ran, not what was sent to it
 - A model's reply can't be cancelled mid-request; timeouts and retries are the SDKs' defaults
+- The [secret check before a push](#secret-check-before-every-push) has no ignore list of its own (gitleaks' `.gitleaksignore` works when gitleaks is installed): for a false positive, push yourself. It checks the folder Forge started in, not one a command `cd`s into
 - The 32k context wrapper (`num_ctx` Modelfile) is a manual step. Forge reads the window from Ollama once it's set, but doesn't create the Modelfile for you
 - Not yet run for real: Xcode, and a conversation on any provider other than Ollama and Anthropic. Each is covered by tests against stand-ins; see [What has been tested](#what-has-been-tested-and-how)
 - The [sandbox](#sandbox) covers commands (`bash`, `verify`), not MCP servers, and limits where a command can write, not what it writes: a command can still change files in the project that run later, such as a test script or a Makefile
@@ -449,7 +450,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | What it is | Its own coding agent | Runs other agents in sandboxes |
 | Where it runs | Your machine | Your Mac or its cloud |
 | App | Terminal and VS Code | Desktop app for macOS, Linux and Windows |
-| Safety | A policy check on every action, an audit log, an OS sandbox | Isolation per sandbox; no per-action policy found |
+| Safety | A policy check on every action, an audit log, an OS sandbox, a secret check before every push | Isolation per sandbox; no per-action policy found |
 | Models | 15 providers, including free local ones (Ollama, Magnitude) | Whatever each agent uses |
 | Cost | Free | Free tier, then paid plans for cloud use |
 | License | MIT | Apache 2.0 |
@@ -491,7 +492,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | | Forge | FCC |
 |---|---|---|
 | What it is | A coding agent | A model router for other agents |
-| Safety | Per-rule policy, audit log, OS sandbox, protected policy and git files | Depends on the agent you run through it |
+| Safety | Per-rule policy, audit log, OS sandbox, protected policy and git files, secret check before every push | Depends on the agent you run through it |
 | Models | 15 providers | About 60, some free |
 | Where you use it | Terminal, VS Code, gRPC | Terminal, desktop apps, VS Code, JetBrains, browser, Discord and Telegram |
 | License | MIT | AGPL v3 |
@@ -524,7 +525,7 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 
 ### Audit, 2026-12-01
 
-An outside review raised seven issues. Each was checked against the code and CI; fixes are in `c044cac`.
+An outside review raised seven issues. Each was checked against the code and CI; fixes are in `c044cac`. The secret-scan finding led to a new feature in `d357cb9`: Forge now checks for secrets itself before any push, whatever model is driving ([details](#secret-check-before-every-push)).
 
 | Issue | Finding | Status |
 |---|---|---|
