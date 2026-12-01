@@ -109,7 +109,7 @@ That's a lot of safety machinery for a coding agent. It's intentional.
 
 **What I'd do to make it better:**
 
-The shell check reads command text; it can't see what a command will actually do. The [sandbox](#sandbox) now closes the worst of that gap: commands Forge runs can only write inside the project, even ones you approve. The rest of the v2 target is to run each session in an isolated container or VM, keep Forge's check on every action, and bring changes back to your files only after you review a diff. [Cloudroom](https://github.com/davidondrej/cloudroom) shows the isolation half: it runs coding agents in a sandbox per thread, but with no approval prompts, and changes come back through a Git branch. Forge would add the per-action checks and the diff review on top.
+The shell check reads command text; it can't see what a command will actually do. The [sandbox](#sandbox) now closes the worst of that gap: commands Forge runs can only write inside the project, even ones you approve. [`forge --isolated`](#isolated-sessions) goes further: the whole session works in a copy of the project, so your files don't change at all, while Forge still checks every action. What's left is reviewing the copy's changes and applying the ones you choose, and later, optionally, a container. [Cloudroom](https://github.com/davidondrej/cloudroom) shows the isolation half: it runs coding agents in a sandbox per thread, but with no approval prompts, and changes come back through a Git branch. Forge adds the per-action checks and, next, the diff review on top.
 
 **Roadmap.** The full plan, with the status of each step, is in [docs/roadmap.md](docs/roadmap.md). The sandbox part of it, Forge v2: each session runs in an isolated container or VM, Forge keeps checking every action, and changes reach your files only after you review a diff.
 
@@ -420,6 +420,7 @@ Forge is one loop:
 - The [secret check before a push](#secret-check-before-every-push) has no ignore list of its own (gitleaks' `.gitleaksignore` works when gitleaks is installed): for a false positive, push yourself. It checks the folder Forge started in, not one a command `cd`s into
 - The 32k context wrapper (`num_ctx` Modelfile) is a manual step. Forge reads the window from Ollama once it's set, but doesn't create the Modelfile for you
 - Not yet run for real: Xcode, and a conversation on any provider other than Ollama and Anthropic. Each is covered by tests against stand-ins; see [What has been tested](#what-has-been-tested-and-how)
+- [Isolated sessions](#isolated-sessions) don't yet let you review and apply the copy's changes from Forge: copy what you want yourself, using the `diff` command Forge prints
 - The [sandbox](#sandbox) covers commands (`bash`, `verify`), not MCP servers, and limits where a command can write, not what it writes: a command can still change files in the project that run later, such as a test script or a Makefile
 - On Linux the sandbox needs bubblewrap, and it's tested on GitHub's Ubuntu machines rather than a desktop Linux; on Windows there's no sandbox
 
@@ -452,6 +453,7 @@ Forge started as a one-shot planner and was rebuilt to work like Claude Code: a 
 | Ready-made permission levels | Yes | — | Yes — read-only, workspace-write, full-access, written as a policy file you can edit |
 | Setup check (`doctor`) | Yes | — | Yes — includes the policy file and MCP servers |
 | Sandbox | Yes | — | Yes — macOS Seatbelt, Linux bubblewrap; on by default where available |
+| Session in an isolated copy of the project | — | — | Yes, on `main` — [`forge --isolated`](#isolated-sessions); every action still checked |
 
 A dash means I haven't confirmed it either way. Claude Code and OpenClaude are far larger projects; Forge's focus is the part they share least: an agent you can govern and audit, running on whatever model you choose.
 
@@ -464,7 +466,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | What it is | Its own coding agent | Runs other agents in sandboxes |
 | Where it runs | Your machine | Your Mac, its cloud, or your own server; a phone app |
 | App | Terminal and VS Code | Desktop app for macOS, Linux and Windows; phone app |
-| Safety | A policy check on every action, an audit log, an OS sandbox for commands, a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
+| Safety | A policy check on every action, an audit log, an OS sandbox for commands, [isolated sessions](#isolated-sessions) in a copy of the project (on `main`), a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
 | Models | 15 providers, including free local ones (Ollama, Magnitude, FCC) | Whatever each agent uses |
 | Cost | Free | Free tier, then paid plans for cloud use |
 | License | Apache 2.0 (MIT through 0.4.4) | Apache 2.0 |
@@ -473,7 +475,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 **Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes.
 
-**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The biggest gap is isolation: Cloudroom runs every session in a sandbox, while Forge's OS sandbox covers commands only. Closing it is step 6 of the [roadmap](docs/roadmap.md), whose first piece, a `Workspace` interface every file and command tool goes through, is on `main`. The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
+**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The isolation gap is narrowing: on `main`, [`forge --isolated`](#isolated-sessions) runs a whole session in a copy of the project, with every action still checked; Cloudroom isolates every session by default, in the cloud too. Next for Forge is reviewing and applying the copy's changes (step 6 of the [roadmap](docs/roadmap.md)). The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
 
 ### Compared with claw-code
 
