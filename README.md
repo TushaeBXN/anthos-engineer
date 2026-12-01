@@ -111,6 +111,16 @@ That's a lot of safety machinery for a coding agent. It's intentional.
 
 The shell check reads command text; it can't see what a command will actually do. The [sandbox](#sandbox) now closes the worst of that gap: commands Forge runs can only write inside the project, even ones you approve. The rest of the v2 target is to run each session in an isolated container or VM, keep Forge's check on every action, and bring changes back to your files only after you review a diff. [Cloudroom](https://github.com/davidondrej/cloudroom) shows the isolation half: it runs coding agents in a sandbox per thread, but with no approval prompts, and changes come back through a Git branch. Forge would add the per-action checks and the diff review on top.
 
+**Roadmap — Forge v2.** Each session runs in an isolated container or VM, Forge keeps checking every action, and changes reach your files only after you review a diff.
+
+| Piece | Status |
+|---|---|
+| Commands confined by the OS sandbox (macOS Seatbelt, Linux bubblewrap) | **Done** — the first step |
+| A secret check before every push | **Done**, on `main` |
+| A `Sandbox` interface that `bash`, `read`, `write` and `edit` all go through | Not started — the next step |
+| A container or VM backend: the project mounted read-only, changes kept in a separate writable layer | Not started |
+| Review the diff and choose what to apply back to your files | Not started |
+
 Beyond that: tighter tool-calling support for more local models.
 
 ---
@@ -1164,7 +1174,12 @@ npm install -g forge-anthos-intelligence@latest
 - `FORGE_PROVIDER=anthropic forge` with Ollama saved in `~/.forgerc` now uses Claude's default model. Before, it asked Anthropic for your Ollama model and failed with "not found". Set `FORGE_MODEL` to choose another.
 - When the model asks for an edit and a command in one reply, the command now runs after the edit. Before, commands ran first, so tests could run against the old file.
 
-**Not yet released** (on `main`): the license changes from MIT to [Apache 2.0](#license). Also the [Magnitude](https://github.com/magnitudedev/magnitude) provider (`forge config set provider magnitude`) and the [Free Claude Code](https://github.com/alishahryar1/free-claude-code) provider (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. A secret check before every push: commits about to be pushed are scanned for keys, and a push with one is refused (see [Secret check before every push](#secret-check-before-every-push)). Two fixes: sub-agents editing the same file at the same time no longer lose each other's edits (each file changes one edit at a time), and a project's MCP server prompt now names the environment variables it would get.
+**Not yet released** (on `main`, for 0.4.5):
+
+- **License:** MIT → [Apache 2.0](#license). 0.4.4 and earlier stay MIT
+- **Providers:** [Magnitude](https://github.com/magnitudedev/magnitude) (`forge config set provider magnitude`) and [Free Claude Code](https://github.com/alishahryar1/free-claude-code) (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. Both are tested against stand-ins only
+- **[Secret check before every push](#secret-check-before-every-push):** commits about to be pushed are scanned for keys, and a push with one is refused
+- **Fixes:** sub-agents editing the same file at the same time no longer lose each other's edits; a project's MCP server prompt names the environment variables it would get
 
 **Updating from 0.4.3:**
 - **Update the VS Code extension to 0.1.1** (attached to the release). In 0.1.0, once Forge quit inside its terminal, the next question was typed into the shell left behind and ran as a command, outside Forge's policy and sandbox. Now the terminal runs only Forge and ends when it does.
