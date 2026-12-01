@@ -438,7 +438,7 @@ Forge started as a one-shot planner and was rebuilt to work like Claude Code: a 
 | Permission check before every tool call | Yes | Yes | Yes — user-owned YAML, deny-by-default, every decision in a local audit log |
 | Network access as its own policy resource | — | — | Yes — per host, asks by default |
 | Open and local models | No | Yes | Yes |
-| Providers | Anthropic | 30+ | 13, plus any OpenAI-compatible server |
+| Providers | Anthropic | 30+ | 15, plus any OpenAI-compatible server |
 | Open/closed and local/hosted shown on screen | — | — | Yes |
 | Web search and fetch | Yes | Yes | Yes |
 | Repo map | — | Yes | Yes |
