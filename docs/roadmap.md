@@ -13,7 +13,7 @@ Written 2026-12-01; status updated 2026-12-01 for Forge 0.4.5. Sources: the Forg
 | 3. Full computer use | Not started |
 | 4. Desktop app | Not started. `forge serve` (gRPC) is ready for it |
 | 5. Hosted open models | Not started |
-| 6. Cloud sandboxes | Not started. Same work as the v2 sandbox plan: a `Sandbox` interface for `bash`, `read`, `write` and `edit`, then a container backend, then diff review |
+| 6. Cloud sandboxes | **Started.** Done: a `Workspace` interface every file and command tool goes through (on `main`). Next: an isolated copy of the project that tools work in, then review and apply its changes, then (optional) a container backend |
 | Content: the Discord-bot demo | Not done |
 
 Done since this plan was written, outside its steps: the [Free Claude Code provider](../README.md#choosing-a-model), a [secret check before every push](../README.md#secret-check-before-every-push), the license change to Apache 2.0, the fixes from the [2026-12-01 audit](../README.md#audit-2026-12-01), and `edit` working on files with Windows line endings (found by comparing with claw-code; on `main`, not yet released).

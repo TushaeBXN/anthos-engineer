@@ -117,8 +117,9 @@ The shell check reads command text; it can't see what a command will actually do
 |---|---|
 | Commands confined by the OS sandbox (macOS Seatbelt, Linux bubblewrap) | **Done** — the first step |
 | A secret check before every push | **Done**, on `main` |
-| A `Sandbox` interface that `bash`, `read`, `write` and `edit` all go through | Not started — the next step |
-| A container or VM backend: the project mounted read-only, changes kept in a separate writable layer | Not started |
+| A `Workspace` interface that `read`, `write`, `edit`, `glob`, `grep`, `bash` and `verify` all go through | **Done**, on `main`: today it is your project folder, as before |
+| An isolated copy of the project (`forge --isolated`) that tools work in | Not started — the next step |
+| A container or VM backend (optional, later) | Not started |
 | Review the diff and choose what to apply back to your files | Not started |
 
 Beyond that: tighter tool-calling support for more local models.
@@ -469,7 +470,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 **Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes.
 
-**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The biggest gap is isolation: Cloudroom runs every session in a sandbox, while Forge's OS sandbox covers commands only. Closing it is step 6 of the [roadmap](docs/roadmap.md), starting with a `Sandbox` interface that `bash`, `read`, `write` and `edit` all go through. The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
+**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The biggest gap is isolation: Cloudroom runs every session in a sandbox, while Forge's OS sandbox covers commands only. Closing it is step 6 of the [roadmap](docs/roadmap.md), whose first piece, a `Workspace` interface every file and command tool goes through, is on `main`. The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
 
 ### Compared with claw-code
 
@@ -1103,7 +1104,7 @@ model/                   # the project index behind forge init and find_dependen
 verify/chain.ts          # type check → tests → lint
 executor/git.ts          # guarded git helpers
 diff/semantic.ts         # semantic diff grouping
-tests/                   # 358 tests; fixtures/ holds small MCP servers used by them
+tests/                   # 359 tests; fixtures/ holds small MCP servers used by them
 ```
 
 ---
@@ -1111,7 +1112,7 @@ tests/                   # 358 tests; fixtures/ holds small MCP servers used by 
 ## Tests
 
 ```bash
-npm test               # 358 tests
+npm test               # 359 tests
 ```
 
 CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installed, so the Linux sandbox tests run for real there; on a Mac, the macOS ones run instead.
@@ -1122,6 +1123,7 @@ CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installe
 |---|---|---|
 | `loop` | 19 | Tool calls and results, deny / ask / approve, unattended refusals, cut-off and empty replies, step and budget limits, tool calls run in the model's order |
 | `check` | 19 | Path escapes, symlinks, chained commands, git rules, protected files |
+| `workspace` | 1 | read, write, edit, glob, grep, bash and verify all act on the workspace they're given, not the disk; it fails if any tool skips it |
 | `pushcheck` | 7 | What counts as a push; keys found only in unpushed commits, shown only as a preview; a push with a key blocked in the loop, even when allowed; a clean push asks |
 | `policy` | 13 | Rule matching, deny-by-default, approval rules |
 | `tools` | 27 | read, write, edit, glob, grep, bash, line counting; why an edit didn't match (spacing, copied line numbers); 20 edits to one file at once all land; files with Windows line endings |
@@ -1176,7 +1178,7 @@ npm install -g forge-anthos-intelligence@latest
 | [0.2.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.2.0) | 2026-11-20 | [`forge doctor`](#checking-your-setup): checks the setup and says how to fix each problem |
 | [0.1.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.1.0) | 2026-11-19 | First release: the agent loop and policy, 13 providers, MCP, sub-agents, streaming, compaction, repo map, project index, gRPC, VS Code |
 
-**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed.
+**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed. Inside, every file and command tool now goes through a `Workspace` (step 1 toward isolated sessions); nothing changes in how Forge behaves.
 
 **Updating from 0.4.4:**
 - **License:** Forge is now [Apache 2.0](#license). 0.4.4 and earlier stay MIT.

@@ -1,8 +1,6 @@
 /** glob and grep — how the agent finds files and code. */
-import fs from "node:fs/promises";
-import path from "node:path";
-import { glob as globFiles } from "glob";
 import type { Tool } from "../agent/types.js";
+import { hostWorkspace } from "../agent/workspace.js";
 
 const IGNORE = ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/.forge/**"];
 const MAX_FILES = 200;
@@ -21,8 +19,8 @@ export const glob: Tool = {
   },
   access: () => ({ kind: "read", path: "." }),
   label: (input) => `Find ${input.pattern}`,
-  async run(input, cwd) {
-    const files = (await globFiles(String(input.pattern), { cwd, ignore: IGNORE, nodir: true })).sort();
+  async run(input, cwd, workspace = hostWorkspace(cwd)) {
+    const files = (await workspace.glob(String(input.pattern), IGNORE)).sort();
     if (files.length === 0) return { output: "No files match." };
     const more = files.length > MAX_FILES ? `\n(${files.length - MAX_FILES} more not shown; narrow the pattern)` : "";
     return { output: files.slice(0, MAX_FILES).join("\n") + more };
@@ -44,7 +42,7 @@ export const grep: Tool = {
   },
   access: () => ({ kind: "read", path: "." }),
   label: (input) => `Search ${input.pattern}`,
-  async run(input, cwd) {
+  async run(input, cwd, workspace = hostWorkspace(cwd)) {
     let regex: RegExp;
     try {
       regex = new RegExp(String(input.pattern));
@@ -52,13 +50,12 @@ export const grep: Tool = {
       return { output: `Invalid regular expression: ${(err as Error).message}`, isError: true };
     }
 
-    const files = (await globFiles(String(input.files ?? "**/*"), { cwd, ignore: IGNORE, nodir: true })).sort();
+    const files = (await workspace.glob(String(input.files ?? "**/*"), IGNORE)).sort();
     const matches: string[] = [];
     for (const file of files) {
-      const full = path.resolve(cwd, file);
-      const stat = await fs.stat(full).catch(() => null);
-      if (!stat || stat.size > MAX_FILE_BYTES) continue;
-      const text = await fs.readFile(full, "utf8").catch(() => "");
+      const size = await workspace.size(file);
+      if (size === null || size > MAX_FILE_BYTES) continue;
+      const text = await workspace.readFile(file).catch(() => "");
       if (text.includes("\0")) continue; // binary file
       const lines = text.split("\n");
       for (let i = 0; i < lines.length; i++) {

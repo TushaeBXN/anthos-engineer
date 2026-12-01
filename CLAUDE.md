@@ -27,6 +27,7 @@ Requires Node.js 22+. Choose a model once with `npx tsx cli/index.ts config set 
 - **Each provider reads only its own key** (`keyEnv` in `agent/models.ts`). Never fall back to another provider's key.
 - **Sub-agents are agents, not shortcuts.** They run `runTurn` with the parent's policy, approver and audit; they never get the `task` tool.
 - **A tool that runs commands reports them as `{ kind: "shell" }` access**, even when it isn't `bash` (`verify` reports the type check, tests and lint), so the policy sees what will run.
+- **Tools touch files and run commands only through the `Workspace` they're given** (`agent/workspace.ts`): no `fs` or `execFile` in a tool. That's what lets an isolated copy or a container replace the host later.
 - **Every command Forge runs goes through `sandboxed()` in `agent/sandbox.ts`** (bash, verify), and calls the launch's `after()` once it finishes. Don't call `execFile` for a model-chosen command without them.
 - **Every tool input is checked against its schema (`checkInput` in `agent/loop.ts`) before the policy check.** Streamed tool inputs are not validated by the provider.
 - **A `git push` is checked for secrets first** (`agent/pushcheck.ts`, called from the loop). A finding refuses the push whatever the policy says; never print a secret's value, only its kind, file, commit and first characters.
@@ -52,6 +53,7 @@ Requires Node.js 22+. Choose a model once with `npx tsx cli/index.ts config set 
 | `agent/mcp.ts` | MCP servers: config, project trust, connect, wrap tools |
 | `agent/version.ts` | Forge's version, read from package.json (the only place it's set) |
 | `agent/pushcheck.ts` | Scans unpushed commits for secrets before a `git push`; the loop refuses the push if any are found |
+| `agent/workspace.ts` | Where tools work: files, searches and commands go through a `Workspace`. Today only the host (the project folder, commands in the OS sandbox) |
 | `agent/sandbox.ts` | Runs commands in the OS sandbox: macOS Seatbelt, Linux bubblewrap; sets aside protected paths a command created |
 | `agent/doctor.ts` | `forge doctor`: setup checks, each with a fix; writes nothing, never prints a key |
 | `agent/providers/anthropic.ts` | Anthropic SDK |

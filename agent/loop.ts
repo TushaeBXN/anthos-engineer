@@ -13,6 +13,7 @@ import { check, humanDecision, type Access, type Verdict, type Who } from "../po
 import type { ForgePolicy, PolicyDecisionRecord } from "../policy/schema.js";
 import type { Reply, Session, Tool, ToolCall, ToolResult, ToolSpec } from "./types.js";
 import type { Screen } from "./ui.js";
+import type { Workspace } from "./workspace.js";
 import type { UsageTracker } from "./usage.js";
 import { telemetry } from "./telemetry.js";
 import { CONTINUE, estimateTokens, shouldCompact } from "./compaction.js";
@@ -52,6 +53,11 @@ export interface Agent {
   screen: Screen;
   who: Who;
   cwd: string;
+  /**
+   * Where the tools read, write and run commands (agent/workspace.ts). Leave out for the project
+   * folder itself, as Forge has always worked.
+   */
+  workspace?: Workspace;
   /** Ask the person whether a tool call may run. Called only when the policy says "ask". */
   approve(label: string, reason: string, access: Access): Promise<boolean>;
   /** False when nobody is at the keyboard: every "ask" is refused without asking. Default true. */
@@ -223,7 +229,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
   }
   // A push is checked for secrets in what it would send, whatever the policy says about pushing.
   if (access.kind === "shell" && isGitPush(access.command)) {
-    const scan = scanPush(agent.cwd);
+    const scan = scanPush(agent.workspace?.root ?? agent.cwd);
     if (scan && scan.findings.length > 0) {
       const found = describeFindings(scan.findings);
       agent.audit({
@@ -272,7 +278,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
 
   const t0 = Date.now();
   try {
-    const result = await tool.run(call.input, agent.cwd);
+    const result = await tool.run(call.input, agent.workspace?.root ?? agent.cwd, agent.workspace);
     const durationMs = Date.now() - t0;
     telemetry.record(call.name, !result.isError, durationMs, result.isError ? result.output : undefined);
     if (result.lines) agent.usage.addLines(result.lines.file, result.lines.added, result.lines.removed);

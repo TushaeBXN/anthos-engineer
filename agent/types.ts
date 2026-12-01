@@ -1,3 +1,4 @@
+import type { Workspace } from "./workspace.js";
 /**
  * The few shapes the whole agent shares. Providers translate these to and from
  * their own API formats, so the loop and the tools never see provider types.
@@ -83,5 +84,9 @@ export interface Tool extends ToolSpec {
   access(input: Record<string, unknown>): Access;
   /** A short, human-readable line for the terminal, e.g. "Edit src/api.ts". */
   label(input: Record<string, unknown>): string;
-  run(input: Record<string, unknown>, cwd: string): Promise<ToolOutput>;
+  /**
+   * workspace is where files and commands live (agent/workspace.ts). Tools that touch files or run
+   * commands go through it; without one, they work on cwd directly, as on the host.
+   */
+  run(input: Record<string, unknown>, cwd: string, workspace?: Workspace): Promise<ToolOutput>;
 }

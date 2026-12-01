@@ -1,8 +1,8 @@
 /** read, write and edit — how the agent sees and changes files. */
-import fs from "node:fs/promises";
 import path from "node:path";
 import type { UndoStack } from "../agent/undo.js";
 import type { Tool } from "../agent/types.js";
+import { hostWorkspace } from "../agent/workspace.js";
 
 const MAX_READ_LINES = 2000;
 
@@ -41,8 +41,8 @@ export const read: Tool = {
   },
   access: (input) => ({ kind: "read", path: String(input.path) }),
   label: (input) => `Read ${input.path}`,
-  async run(input, cwd) {
-    const text = await fs.readFile(path.resolve(cwd, String(input.path)), "utf8");
+  async run(input, cwd, workspace = hostWorkspace(cwd)) {
+    const text = await workspace.readFile(String(input.path));
     const all = text.split("\n");
     const start = Math.max(1, Number(input.offset ?? 1));
     const count = Math.min(MAX_READ_LINES, Number(input.limit ?? MAX_READ_LINES));
@@ -71,14 +71,13 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
     },
     access: (input) => ({ kind: "write", path: String(input.path) }),
     label: (input) => `Write ${input.path}`,
-    async run(input, cwd) {
-      const file = path.resolve(cwd, String(input.path));
+    async run(input, cwd, workspace = hostWorkspace(cwd)) {
+      const file = workspace.resolve(String(input.path));
       const content = String(input.content);
       return withFileLock(file, async () => {
-        const before = await fs.readFile(file, "utf8").catch(() => null);
+        const before = await workspace.readFile(file).catch(() => null);
         undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
-        await fs.mkdir(path.dirname(file), { recursive: true });
-        await fs.writeFile(file, content, "utf8");
+        await workspace.writeFile(file, content);
         return {
           output: `${before === null ? "Created" : "Replaced"} ${input.path}`,
           lines: { file: String(input.path), ...countChangedLines(before ?? "", content) },
@@ -104,12 +103,12 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
     },
     access: (input) => ({ kind: "write", path: String(input.path) }),
     label: (input) => `Edit ${input.path}`,
-    async run(input, cwd) {
-      const file = path.resolve(cwd, String(input.path));
+    async run(input, cwd, workspace = hostWorkspace(cwd)) {
+      const file = workspace.resolve(String(input.path));
       let oldText = String(input.old_string);
       let newText = String(input.new_string);
       return withFileLock(file, async () => {
-        const before = await fs.readFile(file, "utf8");
+        const before = await workspace.readFile(file);
 
         // Windows line endings: models write "\n", the file has "\r\n". Match those lines as "\r\n",
         // and write the new text with "\r\n" too, so the file keeps one kind of line ending.
@@ -135,7 +134,7 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
           : before.replace(oldText, () => newText);
         // Only a change that happens gets an undo step.
         undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
-        await fs.writeFile(file, after, "utf8");
+        await workspace.writeFile(file, after);
         return {
           output: `Edited ${input.path} (${found} replacement${found === 1 ? "" : "s"})`,
           lines: { file: String(input.path), ...countChangedLines(before, after) },

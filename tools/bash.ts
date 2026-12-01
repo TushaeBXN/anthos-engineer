@@ -1,7 +1,6 @@
 /** bash — how the agent runs commands: tests, builds, git. */
-import { execFile } from "node:child_process";
-import { sandboxHint, sandboxStatus, sandboxed } from "../agent/sandbox.js";
 import type { Tool } from "../agent/types.js";
+import { hostWorkspace } from "../agent/workspace.js";
 
 const TIMEOUT_MS = 120_000;
 
@@ -19,25 +18,14 @@ export const bash: Tool = {
   },
   access: (input) => ({ kind: "shell", command: String(input.command) }),
   label: (input) => `Run ${String(input.command).split("\n")[0].slice(0, 80)}`,
-  run(input, cwd) {
+  async run(input, cwd, workspace = hostWorkspace(cwd)) {
     // Inside the OS sandbox when it's available (agent/sandbox.ts): writes only in the project and temp folders.
-    const status = sandboxStatus();
-    const launch = sandboxed("/bin/sh", ["-c", String(input.command)], cwd, status);
-    if ("error" in launch) return Promise.resolve({ output: launch.error, isError: true });
-    return new Promise((resolve) => {
-      execFile(
-        launch.file,
-        launch.args,
-        { cwd, timeout: TIMEOUT_MS, maxBuffer: 10_000_000 },
-        (error, stdout, stderr) => {
-          const output = [stdout, stderr].filter(Boolean).join("\n").trim();
-          const setAside = launch.after?.() ?? "";
-          if (setAside) return resolve({ output: `${output}\n${setAside}`.trim(), isError: true });
-          if (!error) return resolve({ output: output || "(no output)" });
-          const why = error.killed ? `timed out after ${TIMEOUT_MS / 1000}s` : `exit code ${error.code ?? 1}`;
-          resolve({ output: `${output}\n(${why})${sandboxHint(output, status)}`.trim(), isError: true });
-        },
-      );
-    });
+    const result = await workspace.exec("/bin/sh", ["-c", String(input.command)], { timeoutMs: TIMEOUT_MS });
+    if ("error" in result) return { output: result.error, isError: true };
+    const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+    if (result.setAside) return { output: `${output}\n${result.setAside}`.trim(), isError: true };
+    if (result.code === 0) return { output: output || "(no output)" };
+    const why = result.timedOut ? `timed out after ${TIMEOUT_MS / 1000}s` : `exit code ${result.code ?? 1}`;
+    return { output: `${output}\n(${why})${result.hint}`.trim(), isError: true };
   },
 };

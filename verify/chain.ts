@@ -2,16 +2,10 @@
  * Verification chain — runs after every agent-executed change.
  * Stages: tsc --noEmit → test runner → linter (if configured).
  * All stages run even if an earlier one fails, so you get the full picture.
- * This is a platform component, not an agent; it may use execFile directly.
+ * Runs through a Workspace (agent/workspace.ts), so it checks wherever the tools are working.
  */
-import { sandboxed } from "../agent/sandbox.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-
-const execFileAsync = promisify(execFile);
+import { hostWorkspace, type Workspace } from "../agent/workspace.js";
 
 export type StageName = "tsc" | "test" | "lint";
 
@@ -41,31 +35,19 @@ async function runStage(
   stage: StageName,
   binary: string,
   args: string[],
-  cwd: string,
+  workspace: Workspace,
 ): Promise<StageResult> {
   const start = Date.now();
-  let setAside = "";
   // Each stage runs inside the sandbox, like any command Forge runs.
-  const launch = sandboxed(binary, args, cwd);
-  if ("error" in launch) return { stage, passed: false, stdout: "", stderr: launch.error, durationMs: 0, skipped: false };
-  try {
-    const { stdout, stderr } = await execFileAsync(launch.file, launch.args, {
-      cwd,
-      timeout: 120_000,
-    }).finally(() => (setAside = launch.after?.() ?? ""));
-    if (setAside) return { stage, passed: false, stdout, stderr: `${stderr}\n${setAside}`.trim(), durationMs: Date.now() - start, skipped: false };
-    return { stage, passed: true, stdout, stderr, durationMs: Date.now() - start, skipped: false };
-  } catch (err) {
-    const e = err as Error & { stdout?: string; stderr?: string };
-    return {
-      stage,
-      passed: false,
-      stdout: e.stdout ?? "",
-      stderr: [e.stderr ?? e.message, setAside].filter(Boolean).join("\n"),
-      durationMs: Date.now() - start,
-      skipped: false,
-    };
+  const result = await workspace.exec(binary, args, { timeoutMs: 120_000 });
+  if ("error" in result) return { stage, passed: false, stdout: "", stderr: result.error, durationMs: 0, skipped: false };
+  const durationMs = Date.now() - start;
+  if (result.setAside) {
+    return { stage, passed: false, stdout: result.stdout, stderr: `${result.stderr}\n${result.setAside}`.trim(), durationMs, skipped: false };
   }
+  if (result.code === 0) return { stage, passed: true, stdout: result.stdout, stderr: result.stderr, durationMs, skipped: false };
+  const why = result.timedOut ? `${binary} timed out` : `${binary} exited with code ${result.code ?? 1}`;
+  return { stage, passed: false, stdout: result.stdout, stderr: result.stderr || why, durationMs, skipped: false };
 }
 
 function skip(stage: StageName, reason: string): StageResult {
@@ -78,30 +60,31 @@ function skip(stage: StageName, reason: string): StageResult {
  */
 export const VERIFY_COMMANDS = "npx tsc --noEmit && npm test && npx eslint .";
 
-export async function runVerificationChain(cwd = process.cwd()): Promise<ChainResult> {
+/** Run the chain in a workspace, or in a folder on this machine. */
+export async function runVerificationChain(where: string | Workspace = process.cwd()): Promise<ChainResult> {
+  const workspace = typeof where === "string" ? hostWorkspace(where) : where;
   const stages: StageResult[] = [];
 
   // Stage 1 — type check
   // Prefer the project-local tsc so the chain works in directories that have
   // typescript installed but no global tsc (e.g. test temp dirs with a symlink).
   // Without TypeScript installed, never let npx download a package named "tsc" (it isn't TypeScript).
-  const localTsc = path.join(cwd, "node_modules", ".bin", "tsc");
-  if (!fs.existsSync(path.join(cwd, "tsconfig.json"))) {
+  const localTsc = workspace.resolve("node_modules/.bin/tsc");
+  if (!(await workspace.exists("tsconfig.json"))) {
     stages.push(skip("tsc", "No tsconfig.json found"));
-  } else if (fs.existsSync(localTsc)) {
-    stages.push(await runStage("tsc", localTsc, ["--noEmit"], cwd));
+  } else if (await workspace.exists(localTsc)) {
+    stages.push(await runStage("tsc", localTsc, ["--noEmit"], workspace));
   } else {
-    stages.push(await runStage("tsc", "npx", ["--no-install", "tsc", "--noEmit"], cwd));
+    stages.push(await runStage("tsc", "npx", ["--no-install", "tsc", "--noEmit"], workspace));
   }
 
   // Stage 2 — test runner (read test script from package.json)
-  const pkgPath = path.join(cwd, "package.json");
-  if (fs.existsSync(pkgPath)) {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+  if (await workspace.exists("package.json")) {
+    const pkg = JSON.parse(await workspace.readFile("package.json")) as {
       scripts?: Record<string, string>;
     };
     if (pkg.scripts?.test) {
-      stages.push(await runStage("test", "npm", ["test"], cwd));
+      stages.push(await runStage("test", "npm", ["test"], workspace));
     } else {
       stages.push(skip("test", "No test script in package.json"));
     }
@@ -120,10 +103,11 @@ export async function runVerificationChain(cwd = process.cwd()): Promise<ChainRe
     "eslint.config.js",
     "eslint.config.mjs",
   ];
-  const hasEslint = eslintConfigs.some((f) => fs.existsSync(path.join(cwd, f)));
+  let hasEslint = false;
+  for (const f of eslintConfigs) if (await workspace.exists(f)) hasEslint = true;
   if (hasEslint) {
     stages.push(
-      await runStage("lint", "npx", ["eslint", ".", "--ext", ".ts,tsx"], cwd),
+      await runStage("lint", "npx", ["eslint", ".", "--ext", ".ts,tsx"], workspace),
     );
   } else {
     stages.push(skip("lint", "No ESLint config found"));
@@ -135,13 +119,13 @@ export async function runVerificationChain(cwd = process.cwd()): Promise<ChainRe
   // can reject a stale gate (something changed after verification passed).
   // Include git status --porcelain so untracked files are also detected.
   let hash = "";
-  try {
-    const { stdout: diff } = await execFileAsync("git", ["diff", "HEAD"], { cwd, timeout: 15_000 });
-    const { stdout: status } = await execFileAsync("git", ["status", "--porcelain"], { cwd, timeout: 15_000 });
-    hash = createHash("sha256").update(diff.trim() + "\n" + status.trim()).digest("hex");
-  } catch {
-    // Not in a git repo or git not available — gate still works, hash is empty.
+  // Forge's own fixed, read-only git commands: not model-chosen, so outside the sandbox as before.
+  const diff = await workspace.exec("git", ["diff", "HEAD"], { timeoutMs: 15_000, sandbox: false });
+  const status = await workspace.exec("git", ["status", "--porcelain"], { timeoutMs: 15_000, sandbox: false });
+  if (!("error" in diff) && !("error" in status) && diff.code === 0 && status.code === 0) {
+    hash = createHash("sha256").update(diff.stdout.trim() + "\n" + status.stdout.trim()).digest("hex");
   }
+  // Otherwise not a git repo or no git: the gate still works, and the hash is empty.
 
   return { passed, stages, diffHash: hash };
 }

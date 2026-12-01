@@ -57,8 +57,8 @@ export const verify: Tool = {
   // It runs the type checker, the tests and the linter, so the policy checks it as those commands.
   access: () => ({ kind: "shell", command: VERIFY_COMMANDS }),
   label: () => "Verify",
-  async run(_input, cwd) {
-    const result = await runVerificationChain(cwd);
+  async run(_input, cwd, workspace) {
+    const result = await runVerificationChain(workspace ?? cwd);
     const report = result.stages.map((stage) => {
       if (stage.skipped) return `${stage.stage}: skipped (${stage.skipReason})`;
       if (stage.passed) return `${stage.stage}: passed`;
