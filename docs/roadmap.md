@@ -1,6 +1,6 @@
 # Forge by Anthos Intelligence: plan to compete with Cloudroom
 
-Written 2026-12-01; status updated 2026-12-01 for Forge 0.4.5. Sources: the Forge repo (v0.4.4), Cloudroom's repo and changelog (releases 165–174, Nov 24–28, 2026), and Magnitude's repo and API docs.
+Written 2026-12-01; status updated 2026-12-01 for Forge 0.5.0. Sources: the Forge repo (v0.4.4), Cloudroom's repo and changelog (releases 165–174, Nov 24–28, 2026), and Magnitude's repo and API docs.
 
 ---
 
@@ -13,10 +13,10 @@ Written 2026-12-01; status updated 2026-12-01 for Forge 0.4.5. Sources: the Forg
 | 3. Full computer use | Not started |
 | 4. Desktop app | Not started. `forge serve` (gRPC) is ready for it |
 | 5. Hosted open models | Not started |
-| 6. Cloud sandboxes | **Started.** Done (on `main`): a `Workspace` interface every file and command tool goes through, `forge --isolated`, which works in a copy of the project, `forge --container`, which runs its commands in Docker, and review-and-apply of the copy's changes, with conflicts never overwritten. Still to do: sessions in the cloud |
+| 6. Cloud sandboxes | **Started.** Done in 0.5.0: a `Workspace` interface every file and command tool goes through, `forge --isolated`, which works in a copy of the project, `forge --container`, which runs its commands in Docker, and review-and-apply of the copy's changes, with conflicts never overwritten. Still to do: sessions in the cloud |
 | Content: the Discord-bot demo | Not done |
 
-Done since this plan was written, outside its steps: the [Free Claude Code provider](../README.md#choosing-a-model), a [secret check before every push](../README.md#secret-check-before-every-push), the license change to Apache 2.0, the fixes from the [2026-12-01 audit](../README.md#audit-2026-12-01), and `edit` working on files with Windows line endings (found by comparing with claw-code; on `main`, not yet released).
+Done since this plan was written, outside its steps: the [Free Claude Code provider](../README.md#choosing-a-model), a [secret check before every push](../README.md#secret-check-before-every-push), the license change to Apache 2.0, the fixes from the [2026-12-01 audit](../README.md#audit-2026-12-01), and `edit` working on files with Windows line endings (found by comparing with claw-code; released in 0.5.0).
 
 **Next:** run Magnitude for real to finish step 1, then start step 2 with the `browser` tool's `open` and `read` only. Keep step 2's rule that secrets never reach the model enforced in code from the start, the way the push check is.
 

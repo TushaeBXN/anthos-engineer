@@ -116,11 +116,11 @@ The shell check reads command text; it can't see what a command will actually do
 | Piece | Status |
 |---|---|
 | Commands confined by the OS sandbox (macOS Seatbelt, Linux bubblewrap) | **Done** — the first step |
-| A secret check before every push | **Done**, on `main` |
-| A `Workspace` interface that `read`, `write`, `edit`, `glob`, `grep`, `bash` and `verify` all go through | **Done**, on `main`: today it is your project folder, as before |
-| An isolated copy of the project (`forge --isolated`) that tools work in | **Done**, on `main`: see [Isolated sessions](#isolated-sessions) |
-| A container backend (`forge --container`) | **Done**, on `main`: see [Containers](#containers) |
-| Review the diff and choose what to apply back to your files | **Done**, on `main`: at the end of an isolated session, or `forge apply <copy>` |
+| A secret check before every push | **Done**, in 0.4.5 |
+| A `Workspace` interface that `read`, `write`, `edit`, `glob`, `grep`, `bash` and `verify` all go through | **Done**, in 0.5.0: by default it is your project folder, as before |
+| An isolated copy of the project (`forge --isolated`) that tools work in | **Done**, in 0.5.0: see [Isolated sessions](#isolated-sessions) |
+| A container backend (`forge --container`) | **Done**, in 0.5.0: see [Containers](#containers) |
+| Review the diff and choose what to apply back to your files | **Done**, in 0.5.0: at the end of an isolated session, or `forge apply <copy>` |
 
 Beyond that: tighter tool-calling support for more local models.
 
@@ -455,7 +455,7 @@ Forge started as a one-shot planner and was rebuilt to work like Claude Code: a 
 | Ready-made permission levels | Yes | — | Yes — read-only, workspace-write, full-access, written as a policy file you can edit |
 | Setup check (`doctor`) | Yes | — | Yes — includes the policy file and MCP servers |
 | Sandbox | Yes | — | Yes — macOS Seatbelt, Linux bubblewrap; on by default where available |
-| Session in an isolated copy of the project | — | — | Yes, on `main` — [`forge --isolated`](#isolated-sessions), or [`--container`](#containers) for commands in Docker; every action still checked |
+| Session in an isolated copy of the project | — | — | Yes, since 0.5.0 — [`forge --isolated`](#isolated-sessions), or [`--container`](#containers) for commands in Docker; every action still checked |
 
 A dash means I haven't confirmed it either way. Claude Code and OpenClaude are far larger projects; Forge's focus is the part they share least: an agent you can govern and audit, running on whatever model you choose.
 
@@ -463,29 +463,29 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 [Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, OpenCode, Antigravity and others) in isolated sandboxes: on your Mac, in its cloud, or on your own server, with threads that move between them ("Teleport") and a phone app. This is from its repository and releases as of 2026-12-01 (desktop app v179, core 0.1.137; v180 was being published); Cloudroom hasn't been run here.
 
-| | Forge 0.4.5 + `main` | Cloudroom v179 |
+| | Forge 0.5.0 | Cloudroom v179 |
 |---|---|---|
 | What it is | Its own coding agent | Runs other agents in sandboxes |
 | Where it runs | Your machine | Your Mac, its cloud, or your own server; a phone app |
-| Isolation | On request: [`--isolated`](#isolated-sessions) (a copy of the project) or [`--container`](#containers) (commands in Docker), every action still checked (on `main`) | Every session, by default, locally or in its cloud |
-| Bringing changes back | Reviewed file by file at the end of the session, or later with `forge apply <copy>`; a file you changed meanwhile is never overwritten (on `main`) | A Git branch per thread; `room-cli thread teleport` moves a thread between cloud and local |
+| Isolation | On request: [`--isolated`](#isolated-sessions) (a copy of the project) or [`--container`](#containers) (commands in Docker), every action still checked | Every session, by default, locally or in its cloud |
+| Bringing changes back | Reviewed file by file at the end of the session, or later with `forge apply <copy>`; a file you changed meanwhile is never overwritten | A Git branch per thread; `room-cli thread teleport` moves a thread between cloud and local |
 | App | Terminal and VS Code | Desktop app for macOS, Linux and Windows; phone app |
-| Safety | A policy check on every action, an audit log, an OS sandbox for commands, [isolated sessions](#isolated-sessions) in a copy of the project, optionally with commands in a [container](#containers) (on `main`), a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
+| Safety | A policy check on every action, an audit log, an OS sandbox for commands, [isolated sessions](#isolated-sessions) in a copy of the project, optionally with commands in a [container](#containers), a [secret check before every push](#secret-check-before-every-push) | Isolation per sandbox; no per-action policy found. The phone app approves "Secret" and GPU requests |
 | Models | 15 providers, including free local ones (Ollama, Magnitude, FCC) | Whatever each agent uses |
 | Cost | Free | Free tier, then paid plans for cloud use |
 | License | Apache 2.0 (MIT through 0.4.4) | Apache 2.0 |
 | Releases | 8 in total | 179 desktop releases, often more than one a day |
 | Community | New, one maintainer | About 2,080 stars, 348 forks |
 
-**Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes. Later on 2026-12-01, Forge added `--isolated` and `--container` and fixed `edit` on Windows line endings (on `main`), and Cloudroom released core 0.1.137: steadier Hermes in its cloud, `room-cli thread teleport`, and clearer errors in Loops.
+**Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes. Later on 2026-12-01, Forge added `--isolated` and `--container` and fixed `edit` on Windows line endings (released as 0.5.0 the same day), and Cloudroom released core 0.1.137: steadier Hermes in its cloud, `room-cli thread teleport`, and clearer errors in Loops.
 
-**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The isolation gap is narrowing: on `main`, [`forge --isolated`](#isolated-sessions) runs a whole session in a copy of the project and [`--container`](#containers) runs its commands in Docker, with every action still checked; Cloudroom isolates every session by default, in the cloud too. When the session ends you review its changes file by file and apply the ones you choose, and a file you changed meanwhile is never overwritten. The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
+**In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The isolation gap is narrowing: in 0.5.0, [`forge --isolated`](#isolated-sessions) runs a whole session in a copy of the project and [`--container`](#containers) runs its commands in Docker, with every action still checked; Cloudroom isolates every session by default, in the cloud too. When the session ends you review its changes file by file and apply the ones you choose, and a file you changed meanwhile is never overwritten. The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
 
 ### Compared with claw-code
 
 [claw-code](https://github.com/ultraworkers/claw-code) is an open-source coding agent written in Rust, modeled on Claude Code. Forge's sandbox was built from the same idea, with its own code. This comparison is from claw-code's code and commits as of 2026-12-01 (release v0.1.16, 2026-11-27); I haven't run claw-code.
 
-| | Forge 0.4.5 | claw-code v0.1.16 |
+| | Forge 0.5.0 | claw-code v0.1.16 |
 |---|---|---|
 | Permission levels | A rule for each resource, action and target (allow, ask or deny), plus three ready-made presets | Three fixed modes: read-only, workspace-write, danger-full-access |
 | Sandbox on macOS | Yes (Seatbelt), escape tests run for real | No, Linux only |
@@ -493,10 +493,10 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Checks the sandbox can start before using it | Yes: tries bubblewrap once; `forge doctor` says why if it can't | Yes: tries the ways `unshare` can start before using one |
 | Policy file, audit log and git hooks protected from commands | Yes, including swapping `.git` for another and creating them where they don't exist yet | No |
 | `~/.ssh`, `~/.aws`, `~/.gnupg` | Hidden from commands, and denied by every preset | Not blocked by the sandbox |
-| Telling the model why something was blocked | The policy's reason, and a sandbox hint; on `main`, the hint names the protected files | Its permission checks give a reason, such as a path being outside the workspace |
+| Telling the model why something was blocked | The policy's reason, and a sandbox hint; since 0.4.3, the hint names the protected files | Its permission checks give a reason, such as a path being outside the workspace |
 | Record of every permission decision | Yes, a local audit log | None found |
 | Secret check before a push | Yes: a key in an unpushed commit stops the push, whatever the model or policy | Not in the agent; a pre-push hook checks its own contributors' commits |
-| Files with Windows line endings (`\r\n`) | Works on `main` (not yet released): a `\n` in the edit matches `\r\n` in the file, and the file keeps `\r\n`. 0.4.5 and earlier fail on them | `edit_file` matches them since v0.1.14 |
+| Files with Windows line endings (`\r\n`) | Works since 0.5.0: a `\n` in the edit matches `\r\n` in the file, and the file keeps `\r\n`. 0.4.5 and earlier fail on them | `edit_file` matches them since v0.1.14 |
 | Several tool calls in one reply | In the model's order; reads next to each other run together. Before 0.4.3, commands ran before edits, found in the first Claude session | One at a time, in the model's order |
 | How a file is shown to the model | Numbered lines (`3→  text`). Before 0.4.4 the number was followed by two spaces, which a local model mistook for indentation | The file's text as it is, with its first line number given separately, so this confusion can't arise |
 | A local model's thinking | Kept out of the answer and the conversation, whether the server sends it separately or the model writes it into the reply ending with `</think>` (0.4.4) | Reasoning the server sends separately is kept, and sent back to DeepSeek models that require it; no handling of `</think>` written into the reply found |
@@ -530,7 +530,7 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | Feature | Tests | Run for real |
 |---|---|---|
 | Agent loop, policy, audit, undo | Yes | Yes, on `forge-deepseek` |
-| `forge --version`, unknown options | Yes — the version matches `package.json`; a misspelled flag is an error, not a request | Yes — 0.4.5 installed fresh from npm printed `0.4.5` and refused `--bogus`; the package holds the Apache 2.0 `LICENSE`, `NOTICE` and the push check. Earlier, 0.4.3 printed `0.4.3` and refused `--bogus` |
+| `forge --version`, unknown options | Yes — the version matches `package.json`; a misspelled flag is an error, not a request | Yes — 0.5.0 installed fresh from npm printed `0.5.0`, listed `--isolated`, `--container` and `forge apply` in `forge help`, and its `forge apply` reviewed a real isolated session's copy. 0.4.5 printed `0.4.5`, refused `--bogus`, and held the Apache 2.0 `LICENSE`, `NOTICE` and the push check; 0.4.3 printed `0.4.3` and refused `--bogus` |
 | Web search and fetch | Yes, including a local server for redirects | Yes — live search, live fetch, and a deny rule blocking a host |
 | Repo map | Yes | Yes — answered a code question from the map alone |
 | Project index | Yes — imports of every kind, methods, constructors, interfaces, name clashes | Yes — indexed Forge itself: 30 methods, 236 call links, none pointing at nothing |
