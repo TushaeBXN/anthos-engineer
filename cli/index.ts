@@ -6,12 +6,14 @@
  *   forge "<request>"     Do one thing and exit
  *   forge --isolated ...  Work in a copy of the project; the project doesn't change
  *   forge --container ... The same, with commands in a Docker container
+ *   forge apply <copy>    Review an isolated session's changes and apply the ones you choose
  *   forge doctor          Check the setup
  *   forge policy          Ready-made policies for forge.policy.yaml
  *   forge init            Index the project, for find_dependents
  *   forge query <name>    Show what depends on a function or module
  *   forge --version       Show the version
  */
+import path from "node:path";
 import { glob } from "glob";
 import { runTurn } from "../agent/loop.js";
 import { createAgent } from "../agent/start.js";
@@ -30,6 +32,50 @@ let container: ContainerSession | undefined;
 const root = () => isolated?.copy ?? process.cwd();
 const newAgent = (mcp: McpConnection) => createAgent(root(), undefined, mcp.tools, isolated?.workspace);
 
+/** Show what an isolated session changed, and apply what the person chooses. */
+async function review(copy: string): Promise<void> {
+  const { findChanges, diffOf, countLines, applyChange, projectOf } = await import("../agent/apply.js");
+  const changes = findChanges(copy);
+  const project = projectOf(copy);
+  if (changes.length === 0) {
+    terminal.note("No changes to apply: the session didn't change any files.");
+    return;
+  }
+  console.log(`\n  Changes in the copy (${changes.length}):`);
+  for (const change of changes) {
+    const lines = change.binary ? "binary" : (({ added, removed }) => `+${added} −${removed}`)(countLines(diffOf(copy, change)));
+    const mark = change.kind === "added" ? "+" : change.kind === "deleted" ? "−" : "~";
+    console.log(`  ${mark} ${change.path}  ${lines}${change.conflict ? "  ⚠ changed in your project too: won't be applied" : ""}`);
+  }
+  const applicable = changes.filter((c) => !c.conflict);
+  if (!process.stdin.isTTY || applicable.length === 0) {
+    terminal.note(`Nothing applied. To review and apply later: forge apply "${copy}"`);
+    return;
+  }
+  const readline = await import("node:readline/promises");
+  const ask = async (question: string) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const answer = (await rl.question(question)).trim().toLowerCase();
+    rl.close();
+    return answer;
+  };
+  const how = await ask(`\n  Apply to ${project}?  a(ll) · c(hoose each) · n(one)  > `);
+  const chosen: typeof changes = [];
+  if (how === "a" || how === "all") chosen.push(...applicable);
+  else if (how === "c" || how === "choose") {
+    for (const change of applicable) {
+      const diff = diffOf(copy, change).split("\n");
+      console.log("\n" + diff.slice(0, 120).join("\n") + (diff.length > 120 ? `\n  … ${diff.length - 120} more lines` : ""));
+      if (["y", "yes"].includes(await ask(`  Apply ${change.path}?  y · n  > `))) chosen.push(change);
+    }
+  }
+  for (const change of chosen) terminal.note(applyChange(copy, change));
+  const left = changes.length - chosen.length;
+  terminal.note(chosen.length === 0
+    ? `Nothing applied. To review again: forge apply "${copy}"`
+    : left > 0 ? `${left} not applied. To review again: forge apply "${copy}"` : `All applied. The copy can be deleted: rm -rf "${path.dirname(copy)}"`);
+}
+
 /** Say where the session's changes are, since they aren't in the project. */
 function isolatedNote(when: "start" | "end"): void {
   if (!isolated) return;
@@ -40,8 +86,6 @@ function isolatedNote(when: "start" | "end"): void {
     return;
   }
   if (container) void container.close();
-  terminal.note(`Isolated session: the changes are in ${isolated.copy}; your project is unchanged.`);
-  terminal.note(`See them: diff -ru --exclude=.git --exclude=node_modules "${isolated.project}" "${isolated.copy}"`);
 }
 
 const HELP = `
@@ -49,6 +93,7 @@ const HELP = `
   forge "<request>"              Do one thing and exit
   forge --isolated ["<request>"] Work in a copy of the project: your files don't change
   forge --container ["<request>"] The same, with commands in a Docker container
+  forge apply <copy>             Review an isolated session's changes and apply the ones you choose
   forge doctor [--json]          Check the setup and say how to fix what's wrong
   forge providers                List providers and the key each needs
   forge policy                   List the ready-made policies
@@ -92,6 +137,7 @@ async function once(request: string): Promise<void> {
     await mcp.close();
     isolatedNote("end");
   }
+  if (isolated) await review(isolated.copy);
 }
 
 /** A conversation: read a line, run a turn, show the status line, repeat. */
@@ -105,6 +151,7 @@ async function chat(): Promise<void> {
     await mcp.close();
     isolatedNote("end");
   }
+  if (isolated) await review(isolated.copy);
 }
 
 async function conversation(mcp: McpConnection): Promise<void> {
@@ -256,7 +303,7 @@ async function main(): Promise<void> {
   // --isolated or --container comes before the request: forge --isolated, or forge --container "<request>".
   if (argv[0] === "--isolated" || argv[0] === "--container") {
     const flag = argv.shift();
-    if (argv[0] !== undefined && !argv[0].includes(" ") && ["init", "providers", "doctor", "policy", "serve", "config", "query"].includes(argv[0])) {
+    if (argv[0] !== undefined && !argv[0].includes(" ") && ["init", "providers", "doctor", "policy", "serve", "config", "query", "apply"].includes(argv[0])) {
       throw new Error(`${flag} is for conversations and requests, not "forge ${argv[0]}".`);
     }
     if (flag === "--container") {
@@ -275,6 +322,10 @@ async function main(): Promise<void> {
   // An unknown option is a typo, not a request: don't send it to the model.
   if (command.startsWith("-")) throw new Error(`Unknown option: ${command}. Run "forge help" for the list.`);
   if (command === "init") return init();
+  if (command === "apply") {
+    if (!rest[0]) throw new Error('Usage: forge apply <copy>  (the folder an isolated session printed)');
+    return review(path.resolve(rest.join(" ")));
+  }
   if (command === "providers") return providers();
   if (command === "doctor") return doctor(rest);
   if (command === "policy") return policyCommand(rest);

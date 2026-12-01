@@ -23,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hostWorkspace, type Workspace } from "./workspace.js";
+import { recordBaseline } from "./apply.js";
 
 export interface IsolatedCopy {
   /** Your project. Nothing here changes during the session. */
@@ -40,6 +41,7 @@ export function isolatedCopy(project: string, platform: NodeJS.Platform = proces
   const real = fs.realpathSync(project);
   const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "forge-isolated-")));
   const copy = path.join(parent, path.basename(real));
+  recordBaseline(real, copy); // first, so a change made while copying shows as a conflict, not lost
   const method = copyTree(real, copy, platform);
   return { project: real, copy, workspace: copyWorkspace(real, copy), method };
 }
