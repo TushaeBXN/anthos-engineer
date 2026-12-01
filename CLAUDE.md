@@ -29,6 +29,7 @@ Requires Node.js 22+. Choose a model once with `npx tsx cli/index.ts config set 
 - **A tool that runs commands reports them as `{ kind: "shell" }` access**, even when it isn't `bash` (`verify` reports the type check, tests and lint), so the policy sees what will run.
 - **Every command Forge runs goes through `sandboxed()` in `agent/sandbox.ts`** (bash, verify), and calls the launch's `after()` once it finishes. Don't call `execFile` for a model-chosen command without them.
 - **Every tool input is checked against its schema (`checkInput` in `agent/loop.ts`) before the policy check.** Streamed tool inputs are not validated by the provider.
+- **A `git push` is checked for secrets first** (`agent/pushcheck.ts`, called from the loop). A finding refuses the push whatever the policy says; never print a secret's value, only its kind, file, commit and first characters.
 - **When no one can answer an "ask", the answer is no**, and the audit log says so truthfully.
 - **MCP tools are `{ kind: "mcp" }` access.** A project's servers start only after the person trusts them; nothing writes to `.forge/`.
 - **Nothing writes to the dependency graph directly.** Changes go through an event in `model/events.ts`; `model/graph.ts` applies events.
@@ -50,6 +51,7 @@ Requires Node.js 22+. Choose a model once with `npx tsx cli/index.ts config set 
 | `agent/subagents.ts` | The `task` tool, agent types, `.forge/agents/` loader |
 | `agent/mcp.ts` | MCP servers: config, project trust, connect, wrap tools |
 | `agent/version.ts` | Forge's version, read from package.json (the only place it's set) |
+| `agent/pushcheck.ts` | Scans unpushed commits for secrets before a `git push`; the loop refuses the push if any are found |
 | `agent/sandbox.ts` | Runs commands in the OS sandbox: macOS Seatbelt, Linux bubblewrap; sets aside protected paths a command created |
 | `agent/doctor.ts` | `forge doctor`: setup checks, each with a fix; writes nothing, never prints a key |
 | `agent/providers/anthropic.ts` | Anthropic SDK |

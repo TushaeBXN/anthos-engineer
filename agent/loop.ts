@@ -8,6 +8,7 @@
  *
  * Everything else in this folder exists to serve this loop.
  */
+import { describeFindings, isGitPush, scanPush } from "./pushcheck.js";
 import { check, humanDecision, type Access, type Verdict, type Who } from "../policy/check.js";
 import type { ForgePolicy, PolicyDecisionRecord } from "../policy/schema.js";
 import type { Reply, Session, Tool, ToolCall, ToolResult, ToolSpec } from "./types.js";
@@ -219,6 +220,29 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
       `Not allowed by policy: ${verdict.reason}. Do not retry or work around it with another tool or address. ` +
         "Tell the user it was blocked, and do not answer as if it had run.",
     );
+  }
+  // A push is checked for secrets in what it would send, whatever the policy says about pushing.
+  if (access.kind === "shell" && isGitPush(access.command)) {
+    const scan = scanPush(agent.cwd);
+    if (scan && scan.findings.length > 0) {
+      const found = describeFindings(scan.findings);
+      agent.audit({
+        request: { resource: "shell", operation: access.command, target: "*", ...agent.who },
+        decision: "deny",
+        matchedRuleId: null,
+        reason: `Push blocked: ${scan.findings.length} possible secret(s) in unpushed commits (${scan.scanner})`,
+        timestamp: new Date().toISOString(),
+      });
+      agent.screen.activity(label, "blocked: possible secret", true);
+      telemetry.record(call.name, false, 0, "push blocked by secret check", true);
+      return failed(
+        call,
+        `Push blocked: Forge found what look like secrets in commits that haven't been pushed (${scan.scanner}):\n${found}\n` +
+          "Do not push, and do not try another way to push. Tell the user what was found. If a key is real, it must be " +
+          "removed from those commits and revoked; if it is a false positive, the user can push themselves.",
+      );
+    }
+    if (scan) verdict.reason = `${verdict.reason}. Secret check: ${scan.commits} unpushed commit(s), nothing found (${scan.scanner})`;
   }
   if (verdict.decision === "ask" && agent.interactive === false) {
     agent.audit(humanDecision(access, false, agent.who, "Refused: no one was there to approve it"));

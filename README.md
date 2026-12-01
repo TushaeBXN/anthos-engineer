@@ -518,6 +518,7 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | MCP | Yes, against a real MCP server (`tests/fixtures/mcp-server.ts`) | Yes — `forge-deepseek` used a server's tool; a tool with no rule was refused |
 | `forge doctor` | Yes, against a fake model server | Yes — on this Ollama setup, and on broken ones: invalid config, missing model, stopped server, missing key, and a fake key the real Anthropic API rejected |
 | Ready-made policies | Yes — every action under each policy | Yes on `forge-deepseek`: `read-only` refused every edit and command; `workspace-write` made the fix and refused unapproved commands. Installed fresh from npm and written with `forge policy use` |
+| Secret check before push | Yes — a key in an unpushed commit blocks the push even when the policy allows pushing; a clean push still asks and says what was checked; with and without gitleaks installed | Yes — in a throwaway repo with a fake Anthropic key, a local Qwen 27B model was told to push: Forge blocked it, the remote didn't change, and the model reported the key's kind, file and commit without the value |
 | Sandbox | Yes — settings and fallbacks, plus real escape attempts through the `bash` tool on macOS and on Linux (Ubuntu, in CI on every push) | Yes on `forge-deepseek` under `full-access`, so only the sandbox could stop anything: a write to the home folder was blocked, one in the project worked. Installed fresh from npm (0.4.2, and again 0.4.3), `forge doctor` reports it active, and the installed `bash` tool's `git init` in an empty folder was blocked, leaving the folder empty. On Linux, the escape tests pass on GitHub's Ubuntu machines; **not yet run with a model on Linux** |
 
 
@@ -658,6 +659,15 @@ These are tested action by action (`tests/presets.test.ts`) and were run for rea
 | `verify`, `npm test -- --watch` | allow |
 | `rm -rf dist`, `git commit` | ask |
 | `git push origin main` | deny |
+
+### Secret check before every push
+
+Before a `git push` runs, Forge scans every commit that no remote has yet (on any local branch) for API keys, tokens and private keys. It runs whatever model is driving, and whatever the policy says about pushing:
+
+- **Something found:** the push is refused before you're asked. Forge shows the kind of key, the file and the commit, with only the first characters of the value (`sk-a****`), records the refusal in the audit log, and tells the model not to try another way. If the key is real, remove it from those commits and revoke it: a later commit that deletes it doesn't help, since the earlier commit would still be sent. If it's a false positive, push yourself.
+- **Nothing found:** you're asked as usual, and the question says what was checked: `Secret check: 2 unpushed commit(s), nothing found`.
+
+Forge's own check covers common formats (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Hugging Face, npm, Stripe, private keys). If [gitleaks](https://github.com/gitleaks/gitleaks) is installed, it runs too, with the project's `.gitleaks.toml` and `.gitleaksignore`; each catches keys the other misses. The check looks at the folder Forge was started in, so `cd other-repo && git push` is checked against this one.
 
 ### Sandbox
 
@@ -1076,7 +1086,7 @@ model/                   # the project index behind forge init and find_dependen
 verify/chain.ts          # type check → tests → lint
 executor/git.ts          # guarded git helpers
 diff/semantic.ts         # semantic diff grouping
-tests/                   # 349 tests; fixtures/ holds small MCP servers used by them
+tests/                   # 356 tests; fixtures/ holds small MCP servers used by them
 ```
 
 ---
@@ -1084,7 +1094,7 @@ tests/                   # 349 tests; fixtures/ holds small MCP servers used by 
 ## Tests
 
 ```bash
-npm test               # 349 tests
+npm test               # 356 tests
 ```
 
 CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installed, so the Linux sandbox tests run for real there; on a Mac, the macOS ones run instead.
@@ -1095,6 +1105,7 @@ CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installe
 |---|---|---|
 | `loop` | 19 | Tool calls and results, deny / ask / approve, unattended refusals, cut-off and empty replies, step and budget limits, tool calls run in the model's order |
 | `check` | 19 | Path escapes, symlinks, chained commands, git rules, protected files |
+| `pushcheck` | 7 | What counts as a push; keys found only in unpushed commits, shown only as a preview; a push with a key blocked in the loop, even when allowed; a clean push asks |
 | `policy` | 13 | Rule matching, deny-by-default, approval rules |
 | `tools` | 25 | read, write, edit, glob, grep, bash, line counting; why an edit didn't match (spacing, copied line numbers); 20 edits to one file at once all land |
 | `think` | 9 | A model's thinking kept out of what's shown and kept: a reply that starts mid-thought, `<think>` blocks split across pieces, a server that sends reasoning separately |
@@ -1152,7 +1163,7 @@ npm install -g forge-anthos-intelligence@latest
 - `FORGE_PROVIDER=anthropic forge` with Ollama saved in `~/.forgerc` now uses Claude's default model. Before, it asked Anthropic for your Ollama model and failed with "not found". Set `FORGE_MODEL` to choose another.
 - When the model asks for an edit and a command in one reply, the command now runs after the edit. Before, commands ran first, so tests could run against the old file.
 
-**Not yet released** (on `main`): the [Magnitude](https://github.com/magnitudedev/magnitude) provider (`forge config set provider magnitude`) and the [Free Claude Code](https://github.com/alishahryar1/free-claude-code) provider (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. Two fixes: sub-agents editing the same file at the same time no longer lose each other's edits (each file changes one edit at a time), and a project's MCP server prompt now names the environment variables it would get.
+**Not yet released** (on `main`): the [Magnitude](https://github.com/magnitudedev/magnitude) provider (`forge config set provider magnitude`) and the [Free Claude Code](https://github.com/alishahryar1/free-claude-code) provider (`fcc`). With a local server and no model chosen, `forge doctor` lists the models it has. A secret check before every push: commits about to be pushed are scanned for keys, and a push with one is refused (see [Secret check before every push](#secret-check-before-every-push)). Two fixes: sub-agents editing the same file at the same time no longer lose each other's edits (each file changes one edit at a time), and a project's MCP server prompt now names the environment variables it would get.
 
 **Updating from 0.4.3:**
 - **Update the VS Code extension to 0.1.1** (attached to the release). In 0.1.0, once Forge quit inside its terminal, the next question was typed into the shell left behind and ran as a command, outside Forge's policy and sandbox. Now the terminal runs only Forge and ends when it does.
