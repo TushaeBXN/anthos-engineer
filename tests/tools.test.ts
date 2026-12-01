@@ -92,6 +92,21 @@ describe("edit", () => {
     assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), lines.map((l) => `${l} done`).join("\n") + "\n");
   });
 
+  test("a file with Windows line endings: the edit matches, and the file keeps \\r\\n", async () => {
+    const cwd = project({ "a.ts": "const a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n" });
+    const result = await edit.run({ path: "a.ts", old_string: "const a = 1;\nconst b = 2;", new_string: "const a = 10;\nconst b = 20;" }, cwd);
+    assert.equal(result.isError, undefined);
+    assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), "const a = 10;\r\nconst b = 20;\r\nconst c = 3;\r\n");
+  });
+
+  test("Windows line endings with replace_all; an edit already written with \\r\\n works as before", async () => {
+    const cwd = project({ "a.ts": "x\r\ny\r\nx\r\ny\r\n" });
+    await edit.run({ path: "a.ts", old_string: "x\ny", new_string: "z", replace_all: true }, cwd);
+    assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), "z\r\nz\r\n");
+    await edit.run({ path: "a.ts", old_string: "z\r\nz", new_string: "w\r\nw" }, cwd);
+    assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), "w\r\nw\r\n");
+  });
+
   test("a failed edit leaves no undo step", async () => {
     const undo = new UndoStack();
     const tools = makeWriteTools(undo);

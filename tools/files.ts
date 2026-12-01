@@ -106,10 +106,17 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
     label: (input) => `Edit ${input.path}`,
     async run(input, cwd) {
       const file = path.resolve(cwd, String(input.path));
-      const oldText = String(input.old_string);
-      const newText = String(input.new_string);
+      let oldText = String(input.old_string);
+      let newText = String(input.new_string);
       return withFileLock(file, async () => {
         const before = await fs.readFile(file, "utf8");
+
+        // Windows line endings: models write "\n", the file has "\r\n". Match those lines as "\r\n",
+        // and write the new text with "\r\n" too, so the file keeps one kind of line ending.
+        if (oldText.includes("\n") && !oldText.includes("\r") && !before.includes(oldText) && before.includes("\r\n")) {
+          oldText = oldText.replace(/\n/g, "\r\n");
+          newText = newText.replace(/\r?\n/g, "\r\n");
+        }
 
         const found = before.split(oldText).length - 1;
         if (oldText === "" || found === 0) {

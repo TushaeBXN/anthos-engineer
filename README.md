@@ -412,7 +412,6 @@ Forge is one loop:
 - When a tool is blocked, a small local model may answer from memory as if it had run. Forge still prints the `⎿ … not allowed` line and logs the block, so what actually happened is always visible
 - Sub-agents running in parallel can edit the same file: each edit now lands (one change at a time per file), but a sub-agent that rewrites a whole file from an old read can still overwrite another's change. Use parallel tasks for separate files or read-only work
 - The audit log records which MCP server and tool ran, not what was sent to it
-- `edit` fails on files with Windows line endings (`\r\n`): the model's `\n` doesn't match. `write` still works
 - A model's reply can't be cancelled mid-request; timeouts and retries are the SDKs' defaults
 - The [secret check before a push](#secret-check-before-every-push) has no ignore list of its own (gitleaks' `.gitleaksignore` works when gitleaks is installed): for a false positive, push yourself. It checks the folder Forge started in, not one a command `cd`s into
 - The 32k context wrapper (`num_ctx` Modelfile) is a manual step. Forge reads the window from Ollama once it's set, but doesn't create the Modelfile for you
@@ -487,7 +486,7 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Telling the model why something was blocked | The policy's reason, and a sandbox hint; on `main`, the hint names the protected files | Its permission checks give a reason, such as a path being outside the workspace |
 | Record of every permission decision | Yes, a local audit log | None found |
 | Secret check before a push | Yes: a key in an unpushed commit stops the push, whatever the model or policy | Not in the agent; a pre-push hook checks its own contributors' commits |
-| Files with Windows line endings (`\r\n`) | **`edit` fails on them**: the model writes `\n` and the match fails (checked 2026-12-01; not yet fixed) | `edit_file` matches them since v0.1.14 |
+| Files with Windows line endings (`\r\n`) | Works on `main` (not yet released): a `\n` in the edit matches `\r\n` in the file, and the file keeps `\r\n`. 0.4.5 and earlier fail on them | `edit_file` matches them since v0.1.14 |
 | Several tool calls in one reply | In the model's order; reads next to each other run together. Before 0.4.3, commands ran before edits, found in the first Claude session | One at a time, in the model's order |
 | How a file is shown to the model | Numbered lines (`3→  text`). Before 0.4.4 the number was followed by two spaces, which a local model mistook for indentation | The file's text as it is, with its first line number given separately, so this confusion can't arise |
 | A local model's thinking | Kept out of the answer and the conversation, whether the server sends it separately or the model writes it into the reply ending with `</think>` (0.4.4) | Reasoning the server sends separately is kept, and sent back to DeepSeek models that require it; no handling of `</think>` written into the reply found |
@@ -1103,7 +1102,7 @@ model/                   # the project index behind forge init and find_dependen
 verify/chain.ts          # type check → tests → lint
 executor/git.ts          # guarded git helpers
 diff/semantic.ts         # semantic diff grouping
-tests/                   # 356 tests; fixtures/ holds small MCP servers used by them
+tests/                   # 358 tests; fixtures/ holds small MCP servers used by them
 ```
 
 ---
@@ -1111,7 +1110,7 @@ tests/                   # 356 tests; fixtures/ holds small MCP servers used by 
 ## Tests
 
 ```bash
-npm test               # 356 tests
+npm test               # 358 tests
 ```
 
 CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installed, so the Linux sandbox tests run for real there; on a Mac, the macOS ones run instead.
@@ -1124,7 +1123,7 @@ CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installe
 | `check` | 19 | Path escapes, symlinks, chained commands, git rules, protected files |
 | `pushcheck` | 7 | What counts as a push; keys found only in unpushed commits, shown only as a preview; a push with a key blocked in the loop, even when allowed; a clean push asks |
 | `policy` | 13 | Rule matching, deny-by-default, approval rules |
-| `tools` | 25 | read, write, edit, glob, grep, bash, line counting; why an edit didn't match (spacing, copied line numbers); 20 edits to one file at once all land |
+| `tools` | 27 | read, write, edit, glob, grep, bash, line counting; why an edit didn't match (spacing, copied line numbers); 20 edits to one file at once all land; files with Windows line endings |
 | `think` | 9 | A model's thinking kept out of what's shown and kept: a reply that starts mid-thought, `<think>` blocks split across pieces, a server that sends reasoning separately |
 | `web` | 16 | Search parsing, HTML to text, redirects, binary refusal, network policy |
 | `subagents` | 8 | Agent files, read-only `explore`, policy and audit inside children, shared usage |
@@ -1175,6 +1174,8 @@ npm install -g forge-anthos-intelligence@latest
 | [0.3.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.3.0) | 2026-11-20 | [Ready-made policies](#ready-made-policies) (`forge policy use`); `verify` now goes through the policy; fixes for chained commands, the circuit breaker and empty replies |
 | [0.2.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.2.0) | 2026-11-20 | [`forge doctor`](#checking-your-setup): checks the setup and says how to fix each problem |
 | [0.1.0](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.1.0) | 2026-11-19 | First release: the agent loop and policy, 13 providers, MCP, sub-agents, streaming, compaction, repo map, project index, gRPC, VS Code |
+
+**Not yet released** (on `main`): `edit` works on files with Windows line endings (`\r\n`). Before, the model's `\n` didn't match them and every multi-line edit failed.
 
 **Updating from 0.4.4:**
 - **License:** Forge is now [Apache 2.0](#license). 0.4.4 and earlier stay MIT.
