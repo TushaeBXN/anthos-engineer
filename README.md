@@ -461,9 +461,9 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 
 ### Compared with Cloudroom
 
-[Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, OpenCode, Antigravity and others) in isolated sandboxes: on your Mac, in its cloud, or on your own server, with threads that move between them ("Teleport") and a phone app. This is from its repository and releases as of 2026-12-01 (desktop app v179, core 0.1.137; v180 was being published); Cloudroom hasn't been run here.
+[Cloudroom](https://github.com/davidondrej/cloudroom) runs other coding agents (Claude Code, Codex, OpenCode, Antigravity and others) in isolated sandboxes: on your Mac, in its cloud, or on your own server, with threads that move between them ("Teleport") and a phone app. This is from its repository and releases as of 2026-12-01 (desktop app v180, core 0.1.137); Cloudroom hasn't been run here.
 
-| | Forge 0.5.0 | Cloudroom v179 |
+| | Forge 0.5.0 | Cloudroom v180 |
 |---|---|---|
 | What it is | Its own coding agent | Runs other agents in sandboxes |
 | Where it runs | Your machine | Your Mac, its cloud, or your own server; a phone app |
@@ -474,10 +474,10 @@ A dash means I haven't confirmed it either way. Claude Code and OpenClaude are f
 | Models | 15 providers, including free local ones (Ollama, Magnitude, FCC) | Whatever each agent uses |
 | Cost | Free | Free tier, then paid plans for cloud use |
 | License | Apache 2.0 (MIT through 0.4.4) | Apache 2.0 |
-| Releases | 8 in total | 179 desktop releases, often more than one a day |
+| Releases | 9 in total | 180 desktop releases, often more than one a day |
 | Community | New, one maintainer | About 2,080 stars, 348 forks |
 
-**Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes. Later on 2026-12-01, Forge added `--isolated` and `--container` and fixed `edit` on Windows line endings (released as 0.5.0 the same day), and Cloudroom released core 0.1.137: steadier Hermes in its cloud, `room-cli thread teleport`, and clearer errors in Loops.
+**Since 2026-11-30:** Forge released 0.4.5 (the push check, Apache 2.0, the Magnitude and FCC providers), got its secret scan running for real, and fixed lost edits between parallel sub-agents and a gap in the MCP trust prompt. Cloudroom released v179: Teleport works inside monorepos, the phone app keeps working with the Mac off, and security fixes. Later on 2026-12-01, Forge added `--isolated` and `--container` and fixed `edit` on Windows line endings (released as 0.5.0 the same day), and Cloudroom released core 0.1.137: steadier Hermes in its cloud, `room-cli thread teleport`, and clearer errors in Loops. Cloudroom v180 then added named cloud environments per team or repo, each with its own GitHub accounts, and Codex's own Plan mode.
 
 **In short:** Cloudroom leads on reach: desktop and phone apps, cloud sessions, more agents, and a fast release pace. Forge leads on control (what each action may do, a record of what happened, and keys stopped before a push) and on free local models. The licenses are now the same. The isolation gap is narrowing: in 0.5.0, [`forge --isolated`](#isolated-sessions) runs a whole session in a copy of the project and [`--container`](#containers) runs its commands in Docker, with every action still checked; Cloudroom isolates every session by default, in the cloud too. When the session ends you review its changes file by file and apply the ones you choose, and a file you changed meanwhile is never overwritten. The roadmap's next steps come first: Magnitude run for real, then browser control behind the policy.
 
