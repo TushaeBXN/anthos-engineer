@@ -400,7 +400,9 @@ Forge is one loop:
 **Current limitations:**
 - Local models are capable but less reliable — they may try several wrong commands before getting it right
 - When a tool is blocked, a small local model may answer from memory as if it had run. Forge still prints the `⎿ … not allowed` line and logs the block, so what actually happened is always visible
-- Two `general` sub-agents running in parallel can edit the same file; use parallel tasks for separate files or read-only work
+- Sub-agents running in parallel can edit the same file: each edit now lands (one change at a time per file), but a sub-agent that rewrites a whole file from an old read can still overwrite another's change. Use parallel tasks for separate files or read-only work
+- The audit log records which MCP server and tool ran, not what was sent to it
+- A model's reply can't be cancelled mid-request; timeouts and retries are the SDKs' defaults
 - The 32k context wrapper (`num_ctx` Modelfile) is a manual step. Forge reads the window from Ollama once it's set, but doesn't create the Modelfile for you
 - Not yet run for real: Xcode, and a conversation on any provider other than Ollama and Anthropic. Each is covered by tests against stand-ins; see [What has been tested](#what-has-been-tested-and-how)
 - The [sandbox](#sandbox) covers commands (`bash`, `verify`), not MCP servers, and limits where a command can write, not what it writes: a command can still change files in the project that run later, such as a test script or a Makefile
@@ -517,6 +519,21 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | `forge doctor` | Yes, against a fake model server | Yes — on this Ollama setup, and on broken ones: invalid config, missing model, stopped server, missing key, and a fake key the real Anthropic API rejected |
 | Ready-made policies | Yes — every action under each policy | Yes on `forge-deepseek`: `read-only` refused every edit and command; `workspace-write` made the fix and refused unapproved commands. Installed fresh from npm and written with `forge policy use` |
 | Sandbox | Yes — settings and fallbacks, plus real escape attempts through the `bash` tool on macOS and on Linux (Ubuntu, in CI on every push) | Yes on `forge-deepseek` under `full-access`, so only the sandbox could stop anything: a write to the home folder was blocked, one in the project worked. Installed fresh from npm (0.4.2, and again 0.4.3), `forge doctor` reports it active, and the installed `bash` tool's `git init` in an empty folder was blocked, leaving the folder empty. On Linux, the escape tests pass on GitHub's Ubuntu machines; **not yet run with a model on Linux** |
+
+
+### Audit, 2026-12-01
+
+An outside review raised seven issues. Each was checked against the code and CI; fixes are in `c044cac`.
+
+| Issue | Finding | Status |
+|---|---|---|
+| Secret scan failing | It had never scanned: the pinned gitleaks checksum was wrong, and a stray `\|\| true` hid gitleaks' result. Gitleaks over all 984 commits found 3 hits in an old `.env.example`: an empty NVIDIA key and a placeholder Telegram hash. No real key | **Fixed, passes in CI.** The 3 hits are ignored by fingerprint in `.gitleaksignore`; anything new still fails |
+| Sub-agents editing one file | Real: two parallel edits to one file could both read it, and the second save dropped the first | **Fixed, tested.** One change at a time per file; different files still in parallel. A failed edit no longer adds an undo step |
+| MCP security | Calls go through the policy and the audit log; a server's "read-only" claim only affects ordering. Gap: a project's config could pass your environment variables (an API key) to a server without the trust prompt saying so | **Fixed, tested.** The prompt names them. MCP servers still run outside the sandbox |
+| Magnitude and FCC | Tested only against stand-ins; neither runs here | **Needs the real services** |
+| Release info | package.json, npm, tag and release all say 0.4.4; the new providers are marked unreleased | **In sync** |
+| Dependabot PRs | Actions update (#11) is low risk. The npm group (#10) bundles three majors: Anthropic SDK 1.x, TypeScript 7, `@types/node` 26 (Forge targets Node 22). Dependency review failed on both because the repo's Dependency graph was off | **Not merged.** Take #11; split #10 |
+| What's been tested | Already separated real runs from stand-ins (table above) | **No change needed** |
 
 ---
 
@@ -1059,7 +1076,7 @@ model/                   # the project index behind forge init and find_dependen
 verify/chain.ts          # type check → tests → lint
 executor/git.ts          # guarded git helpers
 diff/semantic.ts         # semantic diff grouping
-tests/                   # 346 tests; fixtures/ holds small MCP servers used by them
+tests/                   # 349 tests; fixtures/ holds small MCP servers used by them
 ```
 
 ---
@@ -1067,7 +1084,7 @@ tests/                   # 346 tests; fixtures/ holds small MCP servers used by 
 ## Tests
 
 ```bash
-npm test               # 346 tests
+npm test               # 349 tests
 ```
 
 CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installed, so the Linux sandbox tests run for real there; on a Mac, the macOS ones run instead.
@@ -1079,7 +1096,7 @@ CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installe
 | `loop` | 19 | Tool calls and results, deny / ask / approve, unattended refusals, cut-off and empty replies, step and budget limits, tool calls run in the model's order |
 | `check` | 19 | Path escapes, symlinks, chained commands, git rules, protected files |
 | `policy` | 13 | Rule matching, deny-by-default, approval rules |
-| `tools` | 23 | read, write, edit, glob, grep, bash, line counting; why an edit didn't match (spacing, copied line numbers) |
+| `tools` | 25 | read, write, edit, glob, grep, bash, line counting; why an edit didn't match (spacing, copied line numbers); 20 edits to one file at once all land |
 | `think` | 9 | A model's thinking kept out of what's shown and kept: a reply that starts mid-thought, `<think>` blocks split across pieces, a server that sends reasoning separately |
 | `web` | 16 | Search parsing, HTML to text, redirects, binary refusal, network policy |
 | `subagents` | 8 | Agent files, read-only `explore`, policy and audit inside children, shared usage |
@@ -1087,7 +1104,7 @@ CI runs them on Linux (Ubuntu) on every push to `main`, with bubblewrap installe
 | `streaming` | 11 | Both providers' stream formats, tool calls rebuilt from pieces, usage, tool input checks, empty replies |
 | `compaction` | 11 | When to compact, no repeat compacting, what's carried over, mid-task with pending tool results, both providers' summary requests, the fallback |
 | `grpc` | 5 | A full turn over a real connection, streamed text, approvals, token check |
-| `mcp` | 9 | A real MCP server: calls, errors, policy, project trust, a server that fails to start, replies like Xcode's bridge |
+| `mcp` | 10 | A real MCP server: calls, errors, policy, project trust (and naming the environment variables a server gets), a server that fails to start, replies like Xcode's bridge |
 | `extractor` | 4 | The project indexer: functions and methods, calls across files, constructors, interfaces, never library files |
 | `presets` | 76 | Every action in the table above, under each ready-made policy, loaded from YAML the way Forge loads it; `verify` goes through the policy; `forge doctor` finds no problems in any of them |
 | `telemetry` | 2 | The circuit breaker; refused calls don't trip it |
