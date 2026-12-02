@@ -553,6 +553,10 @@ They work together: with `forge config set provider fcc`, Forge uses FCC's model
 | Sandbox | Yes — settings and fallbacks, plus real escape attempts through the `bash` tool on macOS and on Linux (Ubuntu, in CI on every push) | Yes on `forge-deepseek` under `full-access`, so only the sandbox could stop anything: a write to the home folder was blocked, one in the project worked. Installed fresh from npm (0.4.2, and again 0.4.3), `forge doctor` reports it active, and the installed `bash` tool's `git init` in an empty folder was blocked, leaving the folder empty. On Linux, the escape tests pass on GitHub's Ubuntu machines; **not yet run with a model on Linux** |
 
 
+### Audit, 2026-12-02
+
+A review of the protected paths, `forge apply` and the shell check found holes in each; all are fixed in 0.5.3 ([release notes](https://github.com/TushaeBXN/anthos-engineer/releases/tag/v0.5.3)). Afterwards, on macOS, Seatbelt was confirmed to block case-variant writes by commands: `.GIT/hooks/pre-commit`, `.Git/config` and `Forge.Policy.yaml` were all refused ("Operation not permitted"), so commands were never able to use that spelling. The 0.5.3 fix closes the same gap in Forge's own `write` and `edit` tools, which run outside the sandbox.
+
 ### Audit, 2026-12-01
 
 A follow-up review (also 2026-12-01) raised six items. Two were based on stale data: the secret-scan `|| true` and the 0.5.0 version mismatch were both already resolved. One was real: the Cloudroom comparison table still read "13 providers" after Magnitude and FCC were added in 0.4.5. Fixed in `f3133bb`. The remaining three (Magnitude/FCC untested in real runs, sub-agent file concurrency, MCP isolation) are documented known limitations; the reviewer's own conclusion was that they are not release blockers.

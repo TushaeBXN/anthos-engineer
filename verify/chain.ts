@@ -73,9 +73,9 @@ export async function runVerificationChain(where: string | Workspace = process.c
   if (!(await workspace.exists("tsconfig.json"))) {
     stages.push(skip("tsc", "No tsconfig.json found"));
   } else if (await workspace.exists(localTsc)) {
-    stages.push(await runStage("tsc", localTsc, ["--noEmit"], workspace));
+    stages.push(await runStage("tsc", localTsc, ["--noEmit", "--pretty", "false"], workspace));
   } else {
-    stages.push(await runStage("tsc", "npx", ["--no-install", "tsc", "--noEmit"], workspace));
+    stages.push(await runStage("tsc", "npx", ["--no-install", "tsc", "--noEmit", "--pretty", "false"], workspace));
   }
 
   // Stage 2 — test runner (read test script from package.json)
