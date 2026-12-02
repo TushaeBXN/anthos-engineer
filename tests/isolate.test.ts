@@ -13,6 +13,9 @@ import { UsageTracker } from "../agent/usage.js";
 import type { ForgePolicy } from "../policy/schema.js";
 import { tools } from "../tools/index.js";
 
+// Copies are recorded in Forge's own folder; npm test points FORGE_HOME at a path that can't be written.
+process.env["FORGE_HOME"] = fs.mkdtempSync(path.join(os.tmpdir(), "forge-home-"));
+
 function project(): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "forge-proj-")));
   fs.mkdirSync(path.join(dir, "src"));

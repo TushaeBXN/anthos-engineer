@@ -2,6 +2,7 @@ import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { containerSession, findDocker, type ContainerSession } from "../agent/container.js";
 import { runTurn, type Agent } from "../agent/loop.js";
@@ -10,6 +11,9 @@ import type { Reply, ToolCall, ToolResult } from "../agent/types.js";
 import { UsageTracker } from "../agent/usage.js";
 import type { ForgePolicy } from "../policy/schema.js";
 import { tools } from "../tools/index.js";
+
+// Copies are recorded in Forge's own folder; npm test points FORGE_HOME at a path that can't be written.
+process.env["FORGE_HOME"] = fs.mkdtempSync(path.join(os.tmpdir(), "forge-home-"));
 
 // Runs against real Docker when it's here and running (CI's Ubuntu machines have it). The image is
 // small enough for tests and has a shell; FORGE_TEST_IMAGE picks another.

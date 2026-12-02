@@ -6,6 +6,9 @@ import path from "node:path";
 import { applyChange, countLines, diffOf, findChanges, projectOf } from "../agent/apply.js";
 import { isolatedCopy } from "../agent/isolate.js";
 
+// Copies are recorded in Forge's own folder; npm test points FORGE_HOME at a path that can't be written.
+process.env["FORGE_HOME"] = fs.mkdtempSync(path.join(os.tmpdir(), "forge-home-"));
+
 function project(): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "forge-apply-")));
   const write = (rel: string, text: string) => {
@@ -21,6 +24,36 @@ function project(): string {
 }
 
 const read = (dir: string, rel: string) => fs.readFileSync(path.join(dir, rel), "utf8");
+
+describe("apply — what a session can't bring back", () => {
+  test("the baseline isn't next to the copy, so the session can't point apply at another folder", () => {
+    const dir = project();
+    const { copy } = isolatedCopy(dir);
+    assert.equal(fs.existsSync(path.join(path.dirname(copy), "forge-baseline.json")), false);
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "forge-victim-")));
+    fs.writeFileSync(path.join(path.dirname(copy), "forge-baseline.json"), JSON.stringify({ project: home, at: 0, files: {} }));
+    assert.equal(projectOf(copy), dir);
+  });
+
+  test("a changed forge.policy.yaml, in any case, is never offered", () => {
+    const dir = project();
+    fs.writeFileSync(path.join(dir, "forge.policy.yaml"), "version: 1\ndefault: deny\nrules: []\n");
+    const { copy } = isolatedCopy(dir);
+    fs.writeFileSync(path.join(copy, "forge.policy.yaml"), "version: 1\ndefault: allow\nrules: []\n");
+    assert.deepEqual(findChanges(copy).map((c) => c.path), []);
+  });
+
+  test("nothing is written through a symlink in the project", () => {
+    const dir = project();
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "forge-outside-")));
+    const { copy } = isolatedCopy(dir);
+    fs.mkdirSync(path.join(copy, "out"));
+    fs.writeFileSync(path.join(copy, "out/x.txt"), "x\n");
+    fs.symlinkSync(outside, path.join(dir, "out"));
+    for (const change of findChanges(copy)) applyChange(copy, change);
+    assert.equal(fs.existsSync(path.join(outside, "x.txt")), false);
+  });
+});
 
 describe("apply — bringing an isolated session's changes back", () => {
   test("finds what the session added, changed and deleted, and applies them", () => {

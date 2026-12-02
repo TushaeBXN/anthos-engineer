@@ -42,7 +42,7 @@ async function review(copy: string): Promise<void> {
     terminal.note("No changes to apply: the session didn't change any files.");
     return;
   }
-  console.log(`\n  Changes in the copy (${changes.length}):`);
+  console.log(`\n  Changes in the copy (${changes.length}), to apply to ${project}:`);
   for (const change of changes) {
     const lines = change.binary ? "binary" : (({ added, removed }) => `+${added} −${removed}`)(countLines(diffOf(copy, change)));
     const mark = change.kind === "added" ? "+" : change.kind === "deleted" ? "−" : "~";

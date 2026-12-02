@@ -7,15 +7,31 @@
  * in the project too, since the copy was made. Nothing is applied without the person choosing it,
  * and a conflicting file is never overwritten.
  *
- * Left out, both ways: .git (commits made in the copy stay there), node_modules and .forge. Symlinks
- * aren't applied.
+ * Left out, both ways: .git (commits made in the copy stay there), node_modules, .forge and
+ * forge.policy.yaml (a session can't change its own rules by way of apply). Symlinks aren't applied,
+ * and nothing is written through a symlink in the project to a place outside it.
+ *
+ * The baseline, which says which project the copy belongs to, is kept in Forge's own folder
+ * (~/.forge/isolated), not next to the copy: commands in the session may write in the temp folder
+ * the copy is in, and a baseline they rewrote could point apply at another folder, such as home.
  */
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-const SKIP = new Set([".git", "node_modules", ".forge"]);
-const BASELINE = "forge-baseline.json";
+/** Forge's per-user folder, as in agent/mcp.ts (FORGE_HOME overrides, for tests). */
+const forgeHome = () => process.env["FORGE_HOME"] ?? path.join(os.homedir(), ".forge");
+
+/** Compared ignoring case: on macOS and Windows ".GIT" is .git. */
+const SKIP = new Set([".git", "node_modules", ".forge", "forge.policy.yaml"]);
+
+/** Where a copy's baseline is kept, out of the session's reach. */
+function baselineFile(copy: string): string {
+  const id = crypto.createHash("sha256").update(path.resolve(copy)).digest("hex").slice(0, 24);
+  return path.join(forgeHome(), "isolated", `${id}.json`);
+}
 
 interface Baseline {
   project: string;
@@ -43,7 +59,7 @@ function walk(dir: string, rel = ""): string[] {
     return out;
   }
   for (const entry of entries) {
-    if (SKIP.has(entry.name)) continue;
+    if (SKIP.has(entry.name.toLowerCase())) continue;
     const child = rel ? path.join(rel, entry.name) : entry.name;
     if (entry.isDirectory()) out.push(...walk(dir, child));
     else if (entry.isFile()) out.push(child);
@@ -68,15 +84,31 @@ export function recordBaseline(project: string, copy: string): void {
     if (s) files[rel] = s;
   }
   const baseline: Baseline = { project, at: Date.now(), files };
-  fs.writeFileSync(path.join(path.dirname(copy), BASELINE), JSON.stringify(baseline), "utf8");
+  const file = baselineFile(copy);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify(baseline), { encoding: "utf8", mode: 0o600 });
 }
 
 function readBaseline(copy: string): Baseline {
-  const file = path.join(path.dirname(copy), BASELINE);
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as Baseline;
+    return JSON.parse(fs.readFileSync(baselineFile(copy), "utf8")) as Baseline;
   } catch {
-    throw new Error(`${copy} isn't a copy Forge made for an isolated session (no ${BASELINE} next to it).`);
+    throw new Error(`${copy} isn't a copy Forge made for an isolated session (Forge has no record of it in ${path.dirname(baselineFile(copy))}).`);
+  }
+}
+
+/** Whether target, with any symlinks in the folders above it resolved, is inside project. */
+function landsInside(project: string, target: string): boolean {
+  let dir = path.dirname(target);
+  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  const root = fs.realpathSync(project);
+  const real = fs.realpathSync(dir);
+  if (real !== root && !real.startsWith(root + path.sep)) return false;
+  // The file itself must not be a symlink either: copying onto one writes where it points.
+  try {
+    return !fs.lstatSync(target).isSymbolicLink();
+  } catch {
+    return true; // doesn't exist yet
   }
 }
 
@@ -173,6 +205,7 @@ export function applyChange(copy: string, change: Change): string {
   if (change.conflict) return `skipped ${change.path}: it changed in your project too`;
   const project = projectOf(copy);
   const target = path.join(project, change.path);
+  if (!landsInside(project, target)) return `skipped ${change.path}: in your project it is, or is under, a symlink to somewhere else`;
   if (change.kind === "deleted") {
     fs.rmSync(target, { force: true });
     return `deleted ${change.path}`;
