@@ -55,6 +55,17 @@ export interface Who {
 /** Files the agent may never write: its own rules and its own records. */
 const PROTECTED_WRITES = ["forge.policy.yaml", ".forge", ".git"];
 
+/**
+ * Whether a project path is one of PROTECTED_WRITES, however it is spelled. macOS and Windows
+ * usually ignore case, so ".GIT/hooks/pre-commit" is the real hook there, and Windows also drops
+ * trailing dots and spaces (".git." is ".git"). Comparing the plain form catches all of them;
+ * on Linux it only also blocks files that differ from these names by case.
+ */
+function isProtected(target: string): boolean {
+  const plain = target.split("/").map((part) => part.replace(/[. ]+$/, (tail) => (part === tail ? tail : "")).toLowerCase()).join("/");
+  return PROTECTED_WRITES.some((p) => plain === p || plain.startsWith(p + "/"));
+}
+
 export function check(
   access: Access,
   policy: ForgePolicy,
@@ -69,7 +80,7 @@ export function check(
   if (access.kind === "mcp") return verdict([ask("mcp", access.tool, access.server, policy, who)]);
 
   const target = policyPath(access.path, cwd);
-  if (access.kind === "write" && PROTECTED_WRITES.some((p) => target === p || target.startsWith(p + "/"))) {
+  if (access.kind === "write" && isProtected(target)) {
     return { decision: "deny", reason: `Forge never writes to ${target}`, records: [] };
   }
   return verdict([ask("filesystem", access.kind, target, policy, who)]);

@@ -63,6 +63,13 @@ describe("check — files", () => {
     }
   });
 
+  test("other spellings of them are never writable either (macOS and Windows ignore case; Windows drops trailing dots)", () => {
+    for (const p of ["Forge.Policy.yaml", ".FORGE/audit.db", ".GIT/hooks/pre-commit", ".Git/config", ".git./hooks/pre-commit", ".git /config"]) {
+      assert.equal(check({ kind: "write", path: p }, POLICY, WHO, cwd).decision, "deny", p);
+    }
+    assert.notEqual(check({ kind: "write", path: "src/gitignore.ts" }, POLICY, WHO, cwd).decision, "deny");
+  });
+
   test("reads are allowed by the read rule", () => {
     assert.equal(check({ kind: "read", path: "." }, POLICY, WHO, cwd).decision, "allow");
   });
