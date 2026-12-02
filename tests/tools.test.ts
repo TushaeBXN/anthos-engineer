@@ -50,6 +50,33 @@ describe("write", () => {
     const result = await write.run({ path: "a.ts", content: "keep\nnew\nmore\n" }, cwd);
     assert.deepEqual(result.lines, { file: "a.ts", added: 2, removed: 1 });
   });
+
+  test("a whole-file write from an out-of-date read is refused, and works after reading again", async () => {
+    const cwd = project({ "a.ts": "one\n" });
+    const helper = { agentId: "forge/helper" };
+    const other = { agentId: "forge" };
+    await read.run({ path: "a.ts" }, cwd, undefined, helper);
+    await edit.run({ path: "a.ts", old_string: "one", new_string: "two" }, cwd, undefined, other);
+
+    const stale = await write.run({ path: "a.ts", content: "helper's version\n" }, cwd, undefined, helper);
+    assert.equal(stale.isError, true);
+    assert.match(stale.output, /changed since you last read it/);
+    assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), "two\n");
+
+    await read.run({ path: "a.ts" }, cwd, undefined, helper);
+    const fresh = await write.run({ path: "a.ts", content: "helper's version\n" }, cwd, undefined, helper);
+    assert.notEqual(fresh.isError, true);
+    assert.equal(fs.readFileSync(path.join(cwd, "a.ts"), "utf8"), "helper's version\n");
+  });
+
+  test("an agent's own write and edit keep its copy current", async () => {
+    const cwd = project({});
+    const me = { agentId: "forge" };
+    await write.run({ path: "a.ts", content: "a\n" }, cwd, undefined, me);
+    await edit.run({ path: "a.ts", old_string: "a", new_string: "b" }, cwd, undefined, me);
+    const again = await write.run({ path: "a.ts", content: "c\n" }, cwd, undefined, me);
+    assert.notEqual(again.isError, true);
+  });
 });
 
 describe("edit", () => {

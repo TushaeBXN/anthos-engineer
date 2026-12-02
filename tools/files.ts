@@ -1,7 +1,8 @@
 /** read, write and edit — how the agent sees and changes files. */
+import crypto from "node:crypto";
 import path from "node:path";
 import type { UndoStack } from "../agent/undo.js";
-import type { Tool } from "../agent/types.js";
+import type { Tool, ToolContext } from "../agent/types.js";
 import { hostWorkspace } from "../agent/workspace.js";
 
 const MAX_READ_LINES = 2000;
@@ -24,6 +25,27 @@ export function withFileLock<T>(file: string, change: () => Promise<T>): Promise
   return next;
 }
 
+/**
+ * What each agent last saw of each file (a hash), from its own read, write or edit. A whole-file write
+ * from an agent whose copy is out of date would drop changes made since by someone else (another
+ * sub-agent, a command, the person), so it is refused until the agent reads the file again. edit
+ * doesn't need this: it matches old_string against the file as it is now.
+ */
+const seen = new Map<string, string>();
+const seenKey = (context: ToolContext, file: string) => `${context.agentId}\0${file}`;
+const digest = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
+
+function noteSeen(context: ToolContext | undefined, file: string, text: string): void {
+  if (context) seen.set(seenKey(context, file), digest(text));
+}
+
+/** Why this write would drop someone else's change, or null when it's safe. */
+function staleWrite(context: ToolContext | undefined, file: string, current: string | null): string | null {
+  if (!context || current === null) return null;
+  const last = seen.get(seenKey(context, file));
+  return last !== undefined && last !== digest(current) ? last : null;
+}
+
 export const read: Tool = {
   name: "read",
   description:
@@ -41,8 +63,9 @@ export const read: Tool = {
   },
   access: (input) => ({ kind: "read", path: String(input.path) }),
   label: (input) => `Read ${input.path}`,
-  async run(input, cwd, workspace = hostWorkspace(cwd)) {
+  async run(input, cwd, workspace = hostWorkspace(cwd), context) {
     const text = await workspace.readFile(String(input.path));
+    noteSeen(context, workspace.resolve(String(input.path)), text);
     const all = text.split("\n");
     const start = Math.max(1, Number(input.offset ?? 1));
     const count = Math.min(MAX_READ_LINES, Number(input.limit ?? MAX_READ_LINES));
@@ -71,13 +94,21 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
     },
     access: (input) => ({ kind: "write", path: String(input.path) }),
     label: (input) => `Write ${input.path}`,
-    async run(input, cwd, workspace = hostWorkspace(cwd)) {
+    async run(input, cwd, workspace = hostWorkspace(cwd), context) {
       const file = workspace.resolve(String(input.path));
       const content = String(input.content);
       return withFileLock(file, async () => {
         const before = await workspace.readFile(file).catch(() => null);
+        if (staleWrite(context, file, before)) {
+          return {
+            output: `${input.path} has changed since you last read it (another agent, a command or the user changed it). ` +
+              "Writing the whole file now would undo that change. Read it again, then use edit for your change, or write the full new content.",
+            isError: true,
+          };
+        }
         undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
         await workspace.writeFile(file, content);
+        noteSeen(context, file, content);
         return {
           output: `${before === null ? "Created" : "Replaced"} ${input.path}`,
           lines: { file: String(input.path), ...countChangedLines(before ?? "", content) },
@@ -103,7 +134,7 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
     },
     access: (input) => ({ kind: "write", path: String(input.path) }),
     label: (input) => `Edit ${input.path}`,
-    async run(input, cwd, workspace = hostWorkspace(cwd)) {
+    async run(input, cwd, workspace = hostWorkspace(cwd), context) {
       const file = workspace.resolve(String(input.path));
       let oldText = String(input.old_string);
       let newText = String(input.new_string);
@@ -135,6 +166,7 @@ export function makeWriteTools(undo?: UndoStack): { write: Tool; edit: Tool } {
         // Only a change that happens gets an undo step.
         undo?.push({ path: String(input.path), abs: file, before, at: new Date() });
         await workspace.writeFile(file, after);
+        noteSeen(context, file, after);
         return {
           output: `Edited ${input.path} (${found} replacement${found === 1 ? "" : "s"})`,
           lines: { file: String(input.path), ...countChangedLines(before, after) },

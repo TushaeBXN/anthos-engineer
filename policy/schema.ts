@@ -32,4 +32,6 @@ export interface PolicyDecisionRecord {
   matchedRuleId: string | null;
   reason: string;
   timestamp: string;
+  /** The call's arguments (MCP tools), as JSON with secrets masked. */
+  args?: string;
 }

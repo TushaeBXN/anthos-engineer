@@ -88,5 +88,10 @@ export interface Tool extends ToolSpec {
    * workspace is where files and commands live (agent/workspace.ts). Tools that touch files or run
    * commands go through it; without one, they work on cwd directly, as on the host.
    */
-  run(input: Record<string, unknown>, cwd: string, workspace?: Workspace): Promise<ToolOutput>;
+  run(input: Record<string, unknown>, cwd: string, workspace?: Workspace, context?: ToolContext): Promise<ToolOutput>;
+}
+
+/** Who is calling a tool. Sub-agents have their own agentId ("forge/explore"). */
+export interface ToolContext {
+  agentId: string;
 }

@@ -7,6 +7,7 @@
  * reads the project's .gitleaks.toml and .gitleaksignore). Each catches keys the other misses. Secret values are never shown:
  * only the kind of key, the file, the commit, and the first characters.
  */
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 
 export interface SecretFinding {
@@ -54,6 +55,30 @@ const PATTERNS: { kind: string; regex: RegExp }[] = [
   { kind: "Stripe live key", regex: /\b[sr]k_live_[A-Za-z0-9]{20,}/ },
   { kind: "Private key", regex: /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/ },
 ];
+
+/** Keys whose values are secret whatever they look like: names ending in password, token, apiKey and so on. */
+const SECRET_KEY = /(?:pass(?:word|phrase)?|secret|token|api[-_]?key|auth(?:orization)?|credentials?|cookie|private[-_]?key)$/i;
+/** Long strings are shortened in the audit log; the hash still lets you match a value you have. */
+const MAX_ARG_CHARS = 200;
+const MAX_ARGS_CHARS = 4_000;
+
+/**
+ * A tool call's arguments for the audit log: JSON, with secrets masked and long values shortened.
+ * A value is masked when its key names a secret, or when it contains a known key format.
+ */
+export function auditArgs(input: Record<string, unknown>): string {
+  const mask = (key: string, value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    if (SECRET_KEY.test(key) && value !== "") return "[masked]";
+    let text = value;
+    for (const { regex } of PATTERNS) text = text.replace(new RegExp(regex.source, regex.flags.includes("g") ? regex.flags : regex.flags + "g"), "[masked]");
+    if (text.length <= MAX_ARG_CHARS) return text;
+    const hash = crypto.createHash("sha256").update(value).digest("hex").slice(0, 12);
+    return `${text.slice(0, MAX_ARG_CHARS)}… [${value.length} chars, sha256 ${hash}]`;
+  };
+  const json = JSON.stringify(input, (key, value) => mask(key, value)) ?? "{}";
+  return json.length <= MAX_ARGS_CHARS ? json : `${json.slice(0, MAX_ARGS_CHARS)}… [truncated]`;
+}
 
 function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 });

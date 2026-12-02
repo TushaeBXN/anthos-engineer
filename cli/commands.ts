@@ -286,6 +286,7 @@ cmd("audit", {
     for (const r of rows) {
       const mark = r.decision === "allow" ? "✓" : r.decision === "deny" ? "✗" : "?";
       console.log(`  ${mark} ${r.resource} ${r.operation} ${r.target}  — ${r.reason}`);
+      if (r.args) console.log(`      ${r.args.length > 160 ? `${r.args.slice(0, 160)}…` : r.args}`);
     }
     console.log("");
   },

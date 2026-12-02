@@ -416,7 +416,7 @@ Forge is one loop:
 **Current limitations:**
 - Local models are capable but less reliable — they may try several wrong commands before getting it right
 - When a tool is blocked, a small local model may answer from memory as if it had run. Forge still prints the `⎿ … not allowed` line and logs the block, so what actually happened is always visible
-- Sub-agents running in parallel can edit the same file: each edit now lands (one change at a time per file), but a sub-agent that rewrites a whole file from an old read can still overwrite another's change. Use parallel tasks for separate files or read-only work
+- Sub-agents running in parallel can edit the same file: each edit lands (one change at a time per file), and a whole-file `write` from an agent whose read is out of date is refused until it reads the file again. A command that changes a file the agent read counts too, so the agent may need one more read
 - The audit log records which MCP server and tool ran, not what was sent to it
 - A model's reply can't be cancelled mid-request; timeouts and retries are the SDKs' defaults
 - The [secret check before a push](#secret-check-before-every-push) has no ignore list of its own (gitleaks' `.gitleaksignore` works when gitleaks is installed): for a false positive, push yourself. It checks the folder Forge started in, not one a command `cd`s into
@@ -621,7 +621,7 @@ Anything that leaves your machine is the `network` resource. `web_search` is ope
     effect: deny
 ```
 
-Every policy decision is logged to `.forge/audit.db`. Use `/audit` to review recent decisions.
+Every policy decision is logged to `.forge/audit.db`. Use `/audit` to review recent decisions. For MCP tools, which can change things outside the project, the call's arguments are logged too: values under keys like `password`, `token` or `apiKey`, and anything in a known key format, are masked, and long values are shortened with a hash to match them by.
 
 ### Ready-made policies
 

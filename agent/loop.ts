@@ -8,7 +8,7 @@
  *
  * Everything else in this folder exists to serve this loop.
  */
-import { describeFindings, isGitPush, scanPush } from "./pushcheck.js";
+import { auditArgs, describeFindings, isGitPush, scanPush } from "./pushcheck.js";
 import { check, humanDecision, type Access, type Verdict, type Who } from "../policy/check.js";
 import type { ForgePolicy, PolicyDecisionRecord } from "../policy/schema.js";
 import type { Reply, Session, Tool, ToolCall, ToolResult, ToolSpec } from "./types.js";
@@ -216,7 +216,10 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
   const label = tool.label(call.input);
   const access = tool.access(call.input);
   const verdict: Verdict = check(access, agent.policy, agent.who, agent.cwd);
-  verdict.records.forEach(agent.audit);
+  // An MCP tool can change things Forge can't see, so its arguments are logged too, with secrets masked.
+  const args = access.kind === "mcp" ? auditArgs(call.input) : undefined;
+  const audit = (record: PolicyDecisionRecord) => agent.audit(args === undefined ? record : { ...record, args });
+  verdict.records.forEach(audit);
 
   if (verdict.decision === "deny") {
     agent.screen.activity(label, "not allowed", true);
@@ -268,7 +271,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
     if (scan) verdict.reason = `${verdict.reason}. Secret check: ${scan.commits} unpushed commit(s), nothing found (${scan.scanner})`;
   }
   if (verdict.decision === "ask" && agent.interactive === false) {
-    agent.audit(humanDecision(access, false, agent.who, "Refused: no one was there to approve it"));
+    audit(humanDecision(access, false, agent.who, "Refused: no one was there to approve it"));
     agent.screen.activity(label, "needs approval, no one to ask", true);
     telemetry.record(call.name, false, 0, "unattended", true);
     return failed(
@@ -279,7 +282,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
   }
   if (verdict.decision === "ask") {
     const approved = await agent.approve(label, verdict.reason, access);
-    agent.audit(humanDecision(access, approved, agent.who));
+    audit(humanDecision(access, approved, agent.who));
     if (!approved) {
       agent.screen.activity(label, "declined", true);
       telemetry.record(call.name, false, 0, "declined by user", true);
@@ -295,7 +298,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
 
   const t0 = Date.now();
   try {
-    const result = await tool.run(call.input, agent.workspace?.root ?? agent.cwd, agent.workspace);
+    const result = await tool.run(call.input, agent.workspace?.root ?? agent.cwd, agent.workspace, { agentId: agent.who.agentId });
     const durationMs = Date.now() - t0;
     telemetry.record(call.name, !result.isError, durationMs, result.isError ? result.output : undefined);
     if (result.lines) agent.usage.addLines(result.lines.file, result.lines.added, result.lines.removed);

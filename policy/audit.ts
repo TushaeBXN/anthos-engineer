@@ -23,9 +23,13 @@ function db(): Database.Database {
       decision      TEXT NOT NULL,
       matched_rule  TEXT,
       reason        TEXT NOT NULL,
-      timestamp     TEXT NOT NULL
+      timestamp     TEXT NOT NULL,
+      args          TEXT
     )
   `);
+  // Logs written before arguments were recorded get the column; their old rows have none.
+  const columns = _db.prepare("PRAGMA table_info(audit_log)").all() as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === "args")) _db.exec("ALTER TABLE audit_log ADD COLUMN args TEXT");
   return _db;
 }
 
@@ -33,8 +37,8 @@ export function recordDecision(record: PolicyDecisionRecord): void {
   db()
     .prepare(
       `INSERT INTO audit_log
-        (agent_id, session_id, resource, operation, target, decision, matched_rule, reason, timestamp)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (agent_id, session_id, resource, operation, target, decision, matched_rule, reason, timestamp, args)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       record.request.agentId,
@@ -46,6 +50,7 @@ export function recordDecision(record: PolicyDecisionRecord): void {
       record.matchedRuleId ?? null,
       record.reason,
       record.timestamp,
+      record.args ?? null,
     );
 }
 
@@ -60,6 +65,7 @@ export interface AuditEntry {
   matchedRule: string | null;
   reason: string;
   timestamp: string;
+  args: string | null;
 }
 
 export function getAuditLog(limit = 100): AuditEntry[] {
@@ -77,6 +83,7 @@ export function getAuditLog(limit = 100): AuditEntry[] {
         matched_rule: string | null;
         reason: string;
         timestamp: string;
+        args: string | null;
       }>
   ).map((r) => ({
     id: r.id,
@@ -89,6 +96,7 @@ export function getAuditLog(limit = 100): AuditEntry[] {
     matchedRule: r.matched_rule,
     reason: r.reason,
     timestamp: r.timestamp,
+    args: r.args,
   }));
 }
 

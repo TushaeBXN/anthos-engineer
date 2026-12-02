@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { builtIn, isGitPush, scanPush } from "../agent/pushcheck.js";
+import { auditArgs, builtIn, isGitPush, scanPush } from "../agent/pushcheck.js";
 import { runTurn, type Agent } from "../agent/loop.js";
 import { resolveModel } from "../agent/models.js";
 import type { Reply, ToolResult } from "../agent/types.js";
@@ -145,5 +145,21 @@ describe("push check — in the agent loop", () => {
     await runTurn("push it", a);
     assert.equal(asked.length, 1);
     assert.match(asked[0]!, /Secret check: 1 unpushed commit\(s\), nothing found/);
+  });
+});
+
+describe("auditArgs", () => {
+  test("masks values under secret-sounding keys and known key formats, and keeps the rest", () => {
+    const key = "sk-ant-" + "a".repeat(30);
+    const logged = JSON.parse(auditArgs({ query: "select 1", apiKey: "abc", nested: { note: `use ${key} here`, password: "p" } }));
+    assert.equal(logged.query, "select 1");
+    assert.equal(logged.apiKey, "[masked]");
+    assert.equal(logged.nested.password, "[masked]");
+    assert.equal(logged.nested.note, "use [masked] here");
+  });
+
+  test("shortens long values and keeps a hash to match them by", () => {
+    const logged = JSON.parse(auditArgs({ body: "x".repeat(5_000) }));
+    assert.match(logged.body, /… \[5000 chars, sha256 [0-9a-f]{12}\]$/);
   });
 });
