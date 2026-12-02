@@ -1,7 +1,8 @@
 # Dependabot keeps dependencies and pinned action versions current.
 #
-# Updates are grouped so a week's bumps arrive as one PR per ecosystem,
-# not a flood of separate ones.
+# Minor and patch bumps are grouped so a week's arrive as one PR per ecosystem,
+# not a flood of separate ones. Major npm bumps each get their own PR, since
+# each can break the build and needs its own review.
 
 version: 2
 updates:
@@ -14,6 +15,12 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # Forge supports Node 22 (package.json engines); newer Node types would let
+      # code use APIs that don't exist there. Raise this together with engines.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # The pinned action SHAs used across .github/workflows.
   - package-ecosystem: github-actions
