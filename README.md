@@ -651,7 +651,7 @@ forge policy use workspace-write      # write it to this folder
 
 - **read-only** is for exploring or reviewing code you don't want touched.
 - **workspace-write** is the everyday choice: Forge edits the project freely and asks before anything that runs code, leaves the project or changes git history. To stop being asked about one command, uncomment the example in the file (`npm test`, say). Forge can edit `package.json`, so allowing `npm test` effectively lets it run any script it writes.
-- **full-access** runs everything without asking, except commands with redirection or substitution (`>`, `$(...)`, backticks): the policy can't see what those will do, so they still ask. Use it only in a container or on a machine where nothing can be lost; the [sandbox](#sandbox) still limits where commands can write.
+- **full-access** runs everything without asking, except commands the policy can't see into, which still ask: redirection, substitution and variables (`>`, `$(...)`, backticks, `$X`), and commands run through another program (`bash -c`, `eval`, `xargs`, `find -exec`, `sudo`, `env`). Force pushes are refused however they're written (`-f`, `-uf`, `+branch`, `--mirror`, `git -C . push --force`). Use it only in a container or on a machine where nothing can be lost; the [sandbox](#sandbox) still limits where commands can write.
 
 Whatever the policy says, Forge never writes `forge.policy.yaml`, `.forge/` or `.git/`. Unattended (`forge "<request>"` or `forge serve` with no one to approve), every "ask" is a no.
 

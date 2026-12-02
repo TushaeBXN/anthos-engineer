@@ -127,6 +127,44 @@ describe("check — shell", () => {
     assert.equal(run("git status"), "allow");
   });
 
+  test("other ways to write a force push → deny", () => {
+    for (const c of ["git push -uf origin feature", "git push origin +feature", "git push --mirror", "git -C . push --force origin feature"]) {
+      assert.equal(run(c), "deny", c);
+    }
+  });
+
+  test("other ways to name main → deny", () => {
+    for (const c of ["git push origin HEAD:main", "git push origin refs/heads/main", "git push origin :main", "git push origin --delete main"]) {
+      assert.equal(run(c), "deny", c);
+    }
+  });
+
+  test("git reached another way is still git: denies hold, allows become ask", () => {
+    for (const c of ["env git push -f", "GIT_TRACE=1 git push origin main", "/usr/bin/git push origin main", "GIT push -f", "sudo git push -f"]) {
+      assert.equal(run(c), "deny", c);
+    }
+    assert.equal(run("env git status"), "ask");
+    assert.equal(run("git -c core.pager=evil status"), "ask");
+  });
+
+  test("a git command that only looks, with an option that writes, reads elsewhere or runs code → ask", () => {
+    for (const c of ["git log --output=/tmp/x", "git diff --no-index /dev/null ~/.ssh/id_rsa", "git diff --ext-diff", "git log --output /tmp/x"]) {
+      assert.equal(run(c), "ask", c);
+    }
+  });
+
+  test("a command run through a shell, eval, xargs or find -exec is never allowed on a rule, and denies inside still hold", () => {
+    assert.equal(run('bash -c "npm test"'), "ask");
+    assert.equal(run("eval npm test"), "ask");
+    assert.equal(run("find . -name x -exec rm {} +"), "ask");
+    assert.equal(run('sh -c "git push origin main"'), "deny");
+    assert.equal(run("sudo npm test"), "ask");
+  });
+
+  test("variables → ask, since the check can't see their value", () => {
+    assert.equal(run("npm test $X"), "ask");
+  });
+
   test("every decision is returned for the audit log", () => {
     const verdict = check({ kind: "shell", command: "git push origin main" }, POLICY, WHO);
     assert.ok(verdict.records.some((r) => r.matchedRuleId === "deny-main"));

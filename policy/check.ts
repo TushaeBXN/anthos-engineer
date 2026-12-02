@@ -120,48 +120,129 @@ function realPath(absolute: string): string {
 
 // ── Shell ─────────────────────────────────────────────────────────────────────
 
-/** Things we cannot see through: substitution, redirection, background jobs. */
-const OPAQUE = /\$\(|`|[<>]|(?<!&)&(?!&)/;
+/** Things we cannot see through: substitution, variables, redirection, background jobs. */
+const OPAQUE = /\$\(|\$[A-Za-z_{@*#?$!0-9-]|`|[<>]|(?<!&)&(?!&)/;
 
-function checkShell(command: string, policy: ForgePolicy, who: Who): Verdict {
+/** Programs that run the rest of the line as a command: what runs is the command after them. */
+const WRAPPERS = new Set(["env", "command", "exec", "nohup", "nice", "time", "timeout", "stdbuf", "sudo", "doas", "caffeinate"]);
+/** Shells: with -c they run a command given as text. */
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"]);
+/** Programs that run commands this check can't follow (from input, or built from arguments). */
+const RUNNERS = new Set(["eval", "xargs", "source", ".", "watch", "parallel", "script"]);
+/** find runs a command for each file with these. */
+const FIND_RUN = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** The program a word names, however it's written: /usr/bin/GIT, "git", git.exe → git. */
+function program(word: string | undefined): string {
+  return path.basename((word ?? "").replace(/^["']+|["']+$/g, "")).toLowerCase().replace(/\.exe$/, "");
+}
+
+const unquote = (text: string) => text.trim().replace(/^(["'])([\s\S]*)\1$/, "$2").replace(/^["']|["']$/g, "");
+
+/** A rule that would allow this doesn't apply to it: ask instead. A deny stays a deny. */
+function atMostAsk(v: Verdict, reason: string): Verdict {
+  return v.decision === "allow" ? { decision: "ask", reason, records: v.records } : v;
+}
+
+function checkShell(command: string, policy: ForgePolicy, who: Who, depth = 0): Verdict {
   // Check each command in a chain on its own, so `x && git push origin main`
   // is still denied by the rule that denies `git push origin main`.
   const parts = command.split(/&&|\|\||[;|\n]/).map((p) => p.trim()).filter(Boolean);
-  const verdicts = parts.map((part) => checkOneCommand(part, policy, who));
+  const verdicts = parts.map((part) => checkOneCommand(part, policy, who, depth));
   const records = verdicts.flatMap((v) => v.records);
 
   const denied = verdicts.find((v) => v.decision === "deny");
   if (denied) return { ...denied, records };
   if (OPAQUE.test(command)) {
-    return { decision: "ask", reason: "Command uses redirection or substitution", records };
+    return { decision: "ask", reason: "Command uses redirection, substitution or variables", records };
   }
   const unsure = verdicts.find((v) => v.decision === "ask");
   if (unsure) return { ...unsure, records };
   return { decision: "allow", reason: verdicts[0]?.reason ?? "Empty command", records };
 }
 
-function checkOneCommand(command: string, policy: ForgePolicy, who: Who): Verdict {
-  const words = command.split(/\s+/);
+function checkOneCommand(command: string, policy: ForgePolicy, who: Who, depth: number): Verdict {
+  const words = command.split(/\s+/).filter(Boolean);
 
-  if (words[0] === "git" && words.length > 1) {
-    const forced = words.some((w) => w === "-f" || w.startsWith("--force"));
-    const operation = words[1] === "push" && forced ? "force-push" : words[1];
-    const args = words.slice(2).filter((w) => !w.startsWith("-"));
-    // The whole command first, then each argument, so a rule that names a
-    // branch ("main") matches wherever the branch appears.
-    const records = ["*", ...args].map((target) => ask("git", operation, target, policy, who));
-    const denied = records.find((r) => r.decision === "deny" && r.matchedRuleId);
-    if (denied) return { decision: "deny", reason: denied.reason, records: [denied] };
-    return verdict([records[0]]);
+  // Skip VAR=value and wrappers (env, nohup, sudo, timeout 5, nice -n 10 ...) to the command that runs.
+  let start = 0;
+  for (;;) {
+    while (start < words.length && ASSIGNMENT.test(words[start]!)) start++;
+    if (start < words.length && WRAPPERS.has(program(words[start]))) {
+      start++;
+      while (start < words.length && (words[start]!.startsWith("-") || /^\d+(\.\d+)?[smhd]?$/.test(words[start]!) || ASSIGNMENT.test(words[start]!))) start++;
+      continue;
+    }
+    break;
+  }
+  const wrapped = start > 0;
+  const rest = words.slice(start);
+  const name = program(rest[0]);
+  if (rest.length === 0) return verdict([ask("shell", command, "*", policy, who)]);
+
+  if (name === "git") {
+    const v = checkGit(rest, policy, who);
+    return wrapped ? atMostAsk(v, "git run through another program or with variables set") : v;
+  }
+
+  // A shell given a command as text, eval, xargs, find -exec: check what can be seen for a deny,
+  // but never allow on a rule, since what actually runs can differ from the text.
+  const c = SHELLS.has(name) ? rest.findIndex((w, i) => i > 0 && /^[-/][a-z]*c[a-z]*$/i.test(w)) : -1;
+  if (c > 0 || RUNNERS.has(name) || rest.some((w) => FIND_RUN.has(w))) {
+    const inner = c > 0 ? unquote(rest.slice(c + 1).join(" ")) : RUNNERS.has(name) ? unquote(rest.slice(1).join(" ")) : "";
+    const v = inner && depth < 3 ? checkShell(inner, policy, who, depth + 1) : { decision: "ask" as const, reason: "", records: [] };
+    return v.decision === "deny" ? v : { decision: "ask", reason: `Runs another command (${name}), which the policy can't see into`, records: v.records };
   }
 
   // A rule for "npm test" also covers "npm test -- --watch": try the full
   // command, then drop one word at a time until a rule matches.
-  for (let n = words.length; n > 0; n--) {
-    const record = ask("shell", words.slice(0, n).join(" "), "*", policy, who);
-    if (record.matchedRuleId) return verdict([record]);
+  for (let n = rest.length; n > 0; n--) {
+    const record = ask("shell", rest.slice(0, n).join(" "), "*", policy, who);
+    if (record.matchedRuleId) {
+      const v = verdict([record]);
+      return wrapped ? atMostAsk(v, "Command run through another program (env, sudo, nohup...) or with variables set") : v;
+    }
   }
   return verdict([ask("shell", command, "*", policy, who)]);
+}
+
+/** git's own options before the subcommand that take a value: git -C dir push, git -c key=value log. */
+const GIT_OPTION_VALUES = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--attr-source"]);
+/**
+ * Options that make a git command that only looks do something else: write a file anywhere
+ * (--output), read files outside the repository (--no-index), or run a program (--ext-diff,
+ * --upload-pack, --receive-pack, --exec).
+ */
+const GIT_UNSAFE = /^--(?:output|no-index|ext-diff|textconv|upload-pack|receive-pack|exec)(?:=|$)/;
+
+/** A ref as a rule names it: +main, HEAD:main, :main and refs/heads/main are all main. */
+function refName(word: string): string {
+  return word.replace(/^\+/, "").replace(/^.*:/, "").replace(/^refs\/heads\//, "");
+}
+
+function checkGit(words: string[], policy: ForgePolicy, who: Who): Verdict {
+  let i = 1;
+  while (i < words.length && words[i]!.startsWith("-")) i += GIT_OPTION_VALUES.has(words[i]!) ? 2 : 1;
+  const globals = i > 1;
+  const sub = words[i];
+  if (sub === undefined) return verdict([ask("git", words.slice(1).join(" ") || "*", "*", policy, who)]);
+  const rest = words.slice(i + 1);
+
+  const forced = sub === "push" && rest.some((w) =>
+    w.startsWith("--force") || w === "--mirror" || (/^-[^-]/.test(w) && w.includes("f")) || (!w.startsWith("-") && w.startsWith("+")));
+  const operation = forced ? "force-push" : sub;
+  const args = rest.filter((w) => !w.startsWith("-"));
+  const targets = [...new Set(args.flatMap((w) => [w, refName(w)]).filter(Boolean))];
+  // The whole command first, then each argument, so a rule that names a
+  // branch ("main") matches wherever the branch appears.
+  const records = ["*", ...targets].map((target) => ask("git", operation, target, policy, who));
+  const denied = records.find((r) => r.decision === "deny" && r.matchedRuleId);
+  if (denied) return { decision: "deny", reason: denied.reason, records: [denied] };
+  const v = verdict([records[0]!]);
+  if (globals) return atMostAsk(v, "git with options before the command (-C, -c, --git-dir...)");
+  if (rest.some((w) => GIT_UNSAFE.test(w))) return atMostAsk(v, "git option that writes or reads files elsewhere, or runs a program");
+  return v;
 }
 
 // ── Shared ────────────────────────────────────────────────────────────────────
