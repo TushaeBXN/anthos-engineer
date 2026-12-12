@@ -5,7 +5,8 @@
  */
 import OpenAI from "openai";
 import { CLEARED, SUMMARY_PROMPT, asText, carried, shortenForSummary, withSummary } from "../compaction.js";
-import type { Compaction, Reply, Session, ToolCall, ToolResult, ToolSpec } from "../types.js";
+import { stateToTranscript } from "../sessions.js";
+import type { Compaction, Reply, Session, SessionState, ToolCall, ToolResult, ToolSpec } from "../types.js";
 import { ThinkFilter, looksLikeReasoningModel, stripThinking } from "./think.js";
 
 export function openaiSession(
@@ -14,18 +15,31 @@ export function openaiSession(
   tools: ToolSpec[],
   baseUrl: string | undefined,
   apiKey: string | undefined,
+  initialCarry = "",
+  initialState?: SessionState,
 ): Session {
   // Local servers ignore the key, but the client requires one to be set.
   const client = new OpenAI({ apiKey: apiKey ?? "not-needed", baseURL: baseUrl });
-  const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [{ role: "system", content: system }];
+  const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+    { role: "system", content: system },
+    ...(initialState?.providerFormat === "openai"
+      ? (initialState.messages as OpenAI.Chat.ChatCompletionMessageParam[])
+      : []),
+  ];
   const apiTools: OpenAI.Chat.ChatCompletionTool[] = tools.map((tool) => ({
     type: "function",
     function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
   }));
   // Some servers reject stream_options; after the first refusal, stop sending it.
   let askForUsage = true;
-  // After a compaction, the summary that starts the next message.
-  let carry = "";
+  // After a compaction (or model switch), the summary that starts the next message.
+  let carry = initialCarry || (
+    initialState
+      ? initialState.providerFormat === "openai"
+        ? initialState.carry
+        : stateToTranscript(initialState)
+      : ""
+  );
   // Whether replies start with the model's thinking, to be held back until </think>.
   let thinks = looksLikeReasoningModel(model);
 
@@ -36,25 +50,29 @@ export function openaiSession(
   };
 
   return {
-    async compact(pending, latestRequest): Promise<Compaction | null> {
-      if (messages.length <= 1 && pending === undefined) return null;
+    async compact(pending, latestRequest, signal): Promise<Compaction | null> {
+      if (signal?.aborted || (messages.length <= 1 && pending === undefined)) return null;
       const request = [...messages];
       if (pending !== undefined) append(request, typeof pending === "string" ? pending : shortenForSummary(pending));
       request.push({ role: "user", content: SUMMARY_PROMPT });
-      messages.splice(1);
       try {
         const make = (choice: boolean) =>
-          client.chat.completions.create({ model, messages: request, tools: apiTools, ...(choice ? { tool_choice: "none" as const } : {}) });
+          client.chat.completions.create(
+            { model, messages: request, tools: apiTools, ...(choice ? { tool_choice: "none" as const } : {}) },
+            { signal },
+          );
         let response;
         try {
           response = await make(true);
         } catch (err) {
+          if (signal?.aborted || isAbortError(err)) return null;
           // Some servers don't accept tool_choice.
           if (!(err instanceof OpenAI.APIError) || err.status !== 400) throw err;
           response = await make(false);
         }
         const summary = stripThinking(response.choices[0]?.message.content ?? "", thinks).trim();
         if (!summary) throw new Error("empty summary");
+        messages.splice(1);
         carry = carried(summary, latestRequest, pending);
         const cached = response.usage?.prompt_tokens_details?.cached_tokens ?? 0;
         return {
@@ -63,13 +81,23 @@ export function openaiSession(
           fallback: false,
           usage: { inputTokens: (response.usage?.prompt_tokens ?? 0) - cached, cachedTokens: cached, outputTokens: response.usage?.completion_tokens ?? 0 },
         };
-      } catch {
+      } catch (err) {
+        if (signal?.aborted || isAbortError(err)) return null;
+        messages.splice(1);
         carry = carried(CLEARED, latestRequest, pending);
         return { summary: CLEARED, carried: carry, fallback: true, usage: { inputTokens: 0, cachedTokens: 0, outputTokens: 0 } };
       }
     },
 
-    async send(input: string | ToolResult[], onText?: (delta: string) => void): Promise<Reply> {
+    async send(input: string | ToolResult[], onText?: (delta: string) => void, signal?: AbortSignal): Promise<Reply> {
+      if (signal?.aborted) return abortedReply();
+      const rollbackLen = messages.length;
+      const savedCarry = carry;
+      const rollback = () => {
+        messages.length = rollbackLen;
+        carry = savedCarry;
+      };
+
       if (carry) {
         // The first message after a compaction starts with the summary. Tool results here would have no
         // tool call to answer (it was summarized away), so they go in as text.
@@ -84,24 +112,51 @@ export function openaiSession(
       }
 
       const request = () =>
-        client.chat.completions.create({
-          model,
-          messages,
-          tools: apiTools,
-          stream: true,
-          ...(askForUsage ? { stream_options: { include_usage: true } } : {}),
-        });
+        client.chat.completions.create(
+          {
+            model,
+            messages,
+            tools: apiTools,
+            stream: true,
+            ...(askForUsage ? { stream_options: { include_usage: true } } : {}),
+          },
+          { signal },
+        );
       let stream: Awaited<ReturnType<typeof request>>;
       try {
         stream = await request();
       } catch (err) {
-        if (!(err instanceof OpenAI.APIError) || err.status !== 400 || !askForUsage) throw err;
+        if (signal?.aborted || isAbortError(err)) {
+          rollback();
+          return abortedReply();
+        }
+        if (!(err instanceof OpenAI.APIError) || err.status !== 400 || !askForUsage) {
+          rollback();
+          throw err;
+        }
         askForUsage = false;
-        stream = await request();
+        try {
+          stream = await request();
+        } catch (retryErr) {
+          rollback();
+          if (signal?.aborted || isAbortError(retryErr)) return abortedReply();
+          throw retryErr;
+        }
       }
 
       const filter = new ThinkFilter(thinks);
-      const reply = await collect(stream, onText, filter);
+      let reply: Reply;
+      try {
+        reply = await collect(stream, onText, filter, signal);
+      } catch (err) {
+        rollback();
+        if (signal?.aborted || isAbortError(err)) return abortedReply(filter.text);
+        throw err;
+      }
+      if (reply.stopped === "aborted") {
+        rollback();
+        return reply;
+      }
       if (filter.sawClose) thinks = true;
       messages.push({
         role: "assistant",
@@ -119,6 +174,10 @@ export function openaiSession(
       });
       return reply;
     },
+
+    snapshot(): SessionState {
+      return { providerFormat: "openai", carry, messages: messages.slice(1) };
+    },
   };
 }
 
@@ -127,6 +186,7 @@ export async function collect(
   stream: AsyncIterable<OpenAI.Chat.ChatCompletionChunk>,
   onText?: (delta: string) => void,
   think: ThinkFilter = new ThinkFilter(false),
+  signal?: AbortSignal,
 ): Promise<Reply> {
   let finish: string | null = null;
   let usage: OpenAI.CompletionUsage | undefined;
@@ -135,6 +195,7 @@ export async function collect(
   const calls: { id: string; name: string; args: string }[] = [];
 
   for await (const chunk of stream) {
+    if (signal?.aborted) return abortedReply(think.text);
     if (chunk.usage) usage = chunk.usage;
     const choice = chunk.choices[0];
     if (!choice) continue;
@@ -155,6 +216,7 @@ export async function collect(
     }
     if (choice.finish_reason) finish = choice.finish_reason;
   }
+  if (signal?.aborted) return abortedReply(think.text);
   if (!sawAnything) throw new Error("The model returned an empty response.");
   const rest = think.end();
   if (rest) onText?.(rest);
@@ -179,6 +241,14 @@ export async function collect(
       : toolCalls.length > 0 ? "tools"
       : "done",
   };
+}
+
+function abortedReply(text = ""): Reply {
+  return { text, toolCalls: [], usage: { inputTokens: 0, cachedTokens: 0, outputTokens: 0 }, stopped: "aborted" };
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof OpenAI.APIUserAbortError || (err instanceof Error && err.name === "AbortError");
 }
 
 /** Smaller models sometimes send broken JSON. An empty input fails the tool's

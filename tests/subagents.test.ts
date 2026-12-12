@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runTurn, type Agent } from "../agent/loop.js";
-import { resolveModel } from "../agent/models.js";
+import { resolveChildModel, resolveModel } from "../agent/models.js";
 import { BUILT_IN, loadAgentTypes, makeTaskTool, parseAgentFile, type AgentType } from "../agent/subagents.js";
 import type { Reply, Session, ToolCall, ToolResult, ToolSpec } from "../agent/types.js";
 import { UsageTracker } from "../agent/usage.js";
@@ -96,6 +96,17 @@ describe("agent files", () => {
     });
   });
 
+  test("frontmatter supports optional provider override", () => {
+    const type = parseAgentFile(
+      "---\nname: local-explore\nprovider: ollama\nmodel: forge-deepseek\n---\nSearch quickly.\n",
+      ".forge/agents/local-explore.md",
+    );
+    assert.deepEqual(type, {
+      name: "local-explore", description: "Custom agent.", tools: null, maxSteps: 30,
+      provider: "ollama", model: "forge-deepseek", instructions: "Search quickly.", source: ".forge/agents/local-explore.md",
+    });
+  });
+
   test("no frontmatter or no name means it is not an agent; a bad step count falls back", () => {
     assert.equal(parseAgentFile("just text", "x"), null);
     assert.equal(parseAgentFile("---\ndescription: d\n---\n", "x"), null);
@@ -170,5 +181,66 @@ describe("task tool", () => {
     assert.match(unknown!.output, /No agent named "nope"/);
     assert.equal(empty!.isError, true);
     assert.match(empty!.output, /without a report/);
+  });
+
+  test("cross-provider sub-agents resolve cleanly and bill cost accurately", async () => {
+    const anthropicParent = resolveModel({ ANTHROPIC_API_KEY: "sk-ant-1" });
+    const localChild = resolveChildModel(
+      anthropicParent,
+      "ollama",
+      "forge-deepseek",
+      { FORGE_PROVIDER: "anthropic", FORGE_MODEL: "claude-opus-5-5", FORGE_CONTEXT: "1000000" },
+      {},
+    );
+    assert.equal(localChild.provider, "ollama");
+    assert.equal(localChild.model, "forge-deepseek");
+    assert.equal(localChild.runs, "local");
+    assert.equal(localChild.contextWindow, null, "parent FORGE_CONTEXT does not leak into cross-provider child");
+
+    const haiku = resolveChildModel(anthropicParent, undefined, "claude-haiku-4-5");
+    assert.equal(haiku.contextWindow, 200_000);
+    assert.deepEqual(haiku.price, { input: 1, output: 5 });
+
+    // Local parent delegating to a paid Anthropic child counts child spend accurately.
+    const localParentModel = resolveModel({ FORGE_PROVIDER: "ollama", FORGE_MODEL: "forge-deepseek" });
+    const anthropicChildModel = resolveChildModel(localParentModel, "anthropic", "claude-opus-5-5", { ANTHROPIC_API_KEY: "sk-ant-1" }, {});
+    const parentUsage = new UsageTracker(localParentModel);
+    parentUsage.addReply({ inputTokens: 1_000, cachedTokens: 0, outputTokens: 500 });
+    const childUsage = parentUsage.child(anthropicChildModel);
+    childUsage.addReply({ inputTokens: 500_000, cachedTokens: 0, outputTokens: 0 });
+    // 500k input at $4/M = $2.00; local parent tokens remain $0.
+    assert.equal(parentUsage.costUsd?.toFixed(2), "2.00");
+    assert.equal(parentUsage.statusParts()[2], "$2.00 used");
+
+    // Paid Anthropic parent delegating to a free local child does not charge Anthropic prices for local tokens.
+    const paidParentUsage = new UsageTracker(anthropicParent);
+    const localChildUsage = paidParentUsage.child(localChild);
+    localChildUsage.addReply({ inputTokens: 1_000_000, cachedTokens: 0, outputTokens: 1_000_000 });
+    assert.equal(paidParentUsage.costUsd, 0);
+
+    // Startup errors (e.g. missing API key for child provider) return a clean tool error.
+    const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "forge-sub-err-")));
+    let parentRef!: Agent;
+    const task = makeTaskTool({
+      parent: () => parentRef,
+      resolveChildModel: () => { throw new Error("Set OPENAI_API_KEY to use openai"); },
+      newSession: () => { throw new Error("unreachable"); },
+      basePrompt: "",
+      types: [{ name: "gpt", description: "GPT", tools: null, maxSteps: 5, provider: "openai", instructions: "", source: "test" }],
+    });
+    parentRef = {
+      session: { send: async () => says(1, "done") },
+      tools: [task],
+      policy: POLICY,
+      usage: new UsageTracker(anthropicParent),
+      screen: { say: () => {}, activity: () => {}, note: () => {}, working: () => {} },
+      who: { agentId: "forge", sessionId: "s1" },
+      cwd,
+      approve: async () => false,
+      audit: () => {},
+    };
+    const res = await task.run({ description: "try", prompt: "hi", agent: "gpt" }, cwd);
+    assert.equal(res.isError, true);
+    assert.match(res.output, /Set OPENAI_API_KEY/);
   });
 });

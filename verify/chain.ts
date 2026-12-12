@@ -1,13 +1,30 @@
 /**
  * Verification chain — runs after every agent-executed change.
- * Stages: tsc --noEmit → test runner → linter (if configured).
- * All stages run even if an earlier one fails, so you get the full picture.
+ * Auto-detects Node/TypeScript, Rust, Go, Python, and Swift stacks and runs
+ * typecheck/build → tests → lint. All stages run even if an earlier one fails.
  * Runs through a Workspace (agent/workspace.ts), so it checks wherever the tools are working.
  */
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { hostWorkspace, type Workspace } from "../agent/workspace.js";
 
-export type StageName = "tsc" | "test" | "lint";
+export type StageName =
+  | "tsc"
+  | "test"
+  | "lint"
+  | "cargo-check"
+  | "cargo-test"
+  | "cargo-clippy"
+  | "go-vet"
+  | "go-test"
+  | "golangci-lint"
+  | "py-type"
+  | "pytest"
+  | "ruff"
+  | "swift-build"
+  | "swift-test"
+  | "swiftlint";
 
 export interface StageResult {
   stage: StageName;
@@ -55,62 +72,159 @@ function skip(stage: StageName, reason: string): StageResult {
 }
 
 /**
- * The commands the chain may run, as one shell line, so the policy can check verify like any
+ * The default JS/TS commands, as one shell line, so the policy can check verify like any
  * other command: each part is checked on its own (a rule for "npm test" covers the test stage).
  */
 export const VERIFY_COMMANDS = "npx tsc --noEmit && npm test && npx eslint .";
+
+const ESLINT_CONFIGS = [
+  ".eslintrc",
+  ".eslintrc.js",
+  ".eslintrc.cjs",
+  ".eslintrc.json",
+  ".eslintrc.yaml",
+  ".eslintrc.yml",
+  "eslint.config.js",
+  "eslint.config.mjs",
+];
+
+/**
+ * Commands that `runVerificationChain` will run in `cwd`, joined with `&&` for policy checks.
+ * Falls back to `VERIFY_COMMANDS` when `cwd` is omitted or no stack marker is found.
+ */
+export function verifyCommands(cwd?: string): string {
+  if (!cwd) return VERIFY_COMMANDS;
+  const has = (rel: string) => fs.existsSync(path.join(cwd, rel));
+  const cmds: string[] = [];
+
+  if (has("tsconfig.json")) cmds.push("npx tsc --noEmit");
+  if (has("package.json")) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, string> };
+      if (pkg.scripts?.test) cmds.push("npm test");
+    } catch {
+      // Ignore unreadable package.json here; runVerificationChain reports it.
+    }
+  }
+  if (ESLINT_CONFIGS.some(has)) cmds.push("npx eslint .");
+
+  if (has("Cargo.toml")) {
+    cmds.push("cargo check --all-targets", "cargo test", "cargo clippy --all-targets");
+  }
+  if (has("go.mod")) {
+    cmds.push("go vet ./...", "go test ./...");
+    if (has(".golangci.yml") || has(".golangci.yaml")) cmds.push("golangci-lint run");
+  }
+  if (has("pyproject.toml") || has("pytest.ini") || has("setup.py") || has("requirements.txt")) {
+    const pyproject = has("pyproject.toml") ? fs.readFileSync(path.join(cwd, "pyproject.toml"), "utf8") : "";
+    if (has("mypy.ini") || pyproject.includes("[tool.mypy]")) cmds.push("mypy .");
+    else if (has("pyrightconfig.json") || pyproject.includes("[tool.pyright]")) cmds.push("pyright");
+    cmds.push(has("pytest.ini") || has("tests") || pyproject.includes("[tool.pytest") ? "pytest" : "python3 -m unittest");
+    if (has("ruff.toml") || has(".ruff.toml") || pyproject.includes("[tool.ruff]")) cmds.push("ruff check .");
+  }
+  if (has("Package.swift")) {
+    cmds.push("swift build", "swift test");
+    if (has(".swiftlint.yml")) cmds.push("swiftlint");
+  }
+
+  return cmds.length > 0 ? cmds.join(" && ") : VERIFY_COMMANDS;
+}
 
 /** Run the chain in a workspace, or in a folder on this machine. */
 export async function runVerificationChain(where: string | Workspace = process.cwd()): Promise<ChainResult> {
   const workspace = typeof where === "string" ? hostWorkspace(where) : where;
   const stages: StageResult[] = [];
 
-  // Stage 1 — type check
-  // Prefer the project-local tsc so the chain works in directories that have
-  // typescript installed but no global tsc (e.g. test temp dirs with a symlink).
-  // Without TypeScript installed, never let npx download a package named "tsc" (it isn't TypeScript).
-  const localTsc = workspace.resolve("node_modules/.bin/tsc");
-  if (!(await workspace.exists("tsconfig.json"))) {
-    stages.push(skip("tsc", "No tsconfig.json found"));
-  } else if (await workspace.exists(localTsc)) {
-    stages.push(await runStage("tsc", localTsc, ["--noEmit", "--pretty", "false"], workspace));
-  } else {
-    stages.push(await runStage("tsc", "npx", ["--no-install", "tsc", "--noEmit", "--pretty", "false"], workspace));
-  }
-
-  // Stage 2 — test runner (read test script from package.json)
-  if (await workspace.exists("package.json")) {
-    const pkg = JSON.parse(await workspace.readFile("package.json")) as {
-      scripts?: Record<string, string>;
-    };
-    if (pkg.scripts?.test) {
-      stages.push(await runStage("test", "npm", ["test"], workspace));
-    } else {
-      stages.push(skip("test", "No test script in package.json"));
-    }
-  } else {
-    stages.push(skip("test", "No package.json found"));
-  }
-
-  // Stage 3 — lint (only if a config exists)
-  const eslintConfigs = [
-    ".eslintrc",
-    ".eslintrc.js",
-    ".eslintrc.cjs",
-    ".eslintrc.json",
-    ".eslintrc.yaml",
-    ".eslintrc.yml",
-    "eslint.config.js",
-    "eslint.config.mjs",
-  ];
+  const hasTsconfig = await workspace.exists("tsconfig.json");
+  const hasPkg = await workspace.exists("package.json");
   let hasEslint = false;
-  for (const f of eslintConfigs) if (await workspace.exists(f)) hasEslint = true;
-  if (hasEslint) {
+  for (const f of ESLINT_CONFIGS) if (await workspace.exists(f)) hasEslint = true;
+
+  const hasRust = await workspace.exists("Cargo.toml");
+  const hasGo = await workspace.exists("go.mod");
+  const hasPyproject = await workspace.exists("pyproject.toml");
+  const hasPython =
+    hasPyproject ||
+    (await workspace.exists("pytest.ini")) ||
+    (await workspace.exists("setup.py")) ||
+    (await workspace.exists("requirements.txt"));
+  const hasSwift = await workspace.exists("Package.swift");
+
+  const hasAnyOther = hasRust || hasGo || hasPython || hasSwift;
+  const runNode = hasTsconfig || hasPkg || hasEslint || !hasAnyOther;
+
+  if (runNode) {
+    // Stage 1 — type check
+    const localTsc = workspace.resolve("node_modules/.bin/tsc");
+    if (!hasTsconfig) {
+      stages.push(skip("tsc", "No tsconfig.json found"));
+    } else if (await workspace.exists(localTsc)) {
+      stages.push(await runStage("tsc", localTsc, ["--noEmit", "--pretty", "false"], workspace));
+    } else {
+      stages.push(await runStage("tsc", "npx", ["--no-install", "tsc", "--noEmit", "--pretty", "false"], workspace));
+    }
+
+    // Stage 2 — test runner (read test script from package.json)
+    if (hasPkg) {
+      const pkg = JSON.parse(await workspace.readFile("package.json")) as { scripts?: Record<string, string> };
+      if (pkg.scripts?.test) {
+        stages.push(await runStage("test", "npm", ["test"], workspace));
+      } else {
+        stages.push(skip("test", "No test script in package.json"));
+      }
+    } else {
+      stages.push(skip("test", "No package.json found"));
+    }
+
+    // Stage 3 — lint (only if a config exists)
+    if (hasEslint) {
+      stages.push(await runStage("lint", "npx", ["eslint", ".", "--ext", ".ts,tsx"], workspace));
+    } else {
+      stages.push(skip("lint", "No ESLint config found"));
+    }
+  }
+
+  if (hasRust) {
+    stages.push(await runStage("cargo-check", "cargo", ["check", "--all-targets"], workspace));
+    stages.push(await runStage("cargo-test", "cargo", ["test"], workspace));
+    stages.push(await runStage("cargo-clippy", "cargo", ["clippy", "--all-targets"], workspace));
+  }
+
+  if (hasGo) {
+    stages.push(await runStage("go-vet", "go", ["vet", "./..."], workspace));
+    stages.push(await runStage("go-test", "go", ["test", "./..."], workspace));
+    if ((await workspace.exists(".golangci.yml")) || (await workspace.exists(".golangci.yaml"))) {
+      stages.push(await runStage("golangci-lint", "golangci-lint", ["run"], workspace));
+    }
+  }
+
+  if (hasPython) {
+    const pyproject = hasPyproject ? await workspace.readFile("pyproject.toml").catch(() => "") : "";
+    if ((await workspace.exists("mypy.ini")) || pyproject.includes("[tool.mypy]")) {
+      stages.push(await runStage("py-type", "mypy", ["."], workspace));
+    } else if ((await workspace.exists("pyrightconfig.json")) || pyproject.includes("[tool.pyright]")) {
+      stages.push(await runStage("py-type", "pyright", [], workspace));
+    }
+    const usePytest =
+      (await workspace.exists("pytest.ini")) ||
+      (await workspace.exists("tests")) ||
+      pyproject.includes("[tool.pytest");
     stages.push(
-      await runStage("lint", "npx", ["eslint", ".", "--ext", ".ts,tsx"], workspace),
+      usePytest
+        ? await runStage("pytest", "pytest", [], workspace)
+        : await runStage("pytest", "python3", ["-m", "unittest"], workspace),
     );
-  } else {
-    stages.push(skip("lint", "No ESLint config found"));
+    if ((await workspace.exists("ruff.toml")) || (await workspace.exists(".ruff.toml")) || pyproject.includes("[tool.ruff]")) {
+      stages.push(await runStage("ruff", "ruff", ["check", "."], workspace));
+    }
+  }
+
+  if (hasSwift) {
+    stages.push(await runStage("swift-build", "swift", ["build"], workspace));
+    stages.push(await runStage("swift-test", "swift", ["test"], workspace));
+    if (await workspace.exists(".swiftlint.yml")) {
+      stages.push(await runStage("swiftlint", "swiftlint", [], workspace));
+    }
   }
 
   const passed = stages.filter((s) => !s.skipped).every((s) => s.passed);
@@ -138,11 +252,11 @@ export function printChainResult(result: ChainResult): void {
 
   for (const stage of result.stages) {
     if (stage.skipped) {
-      console.log(`  SKIP  ${stage.stage.padEnd(6)}  ${stage.skipReason}`);
+      console.log(`  SKIP  ${stage.stage.padEnd(13)}  ${stage.skipReason}`);
       continue;
     }
     const icon = stage.passed ? "  PASS" : "  FAIL";
-    console.log(`${icon}  ${stage.stage.padEnd(6)}  (${stage.durationMs}ms)`);
+    console.log(`${icon}  ${stage.stage.padEnd(13)}  (${stage.durationMs}ms)`);
     if (!stage.passed) {
       const output = (stage.stderr || stage.stdout).trim().slice(0, 800);
       for (const line of output.split("\n").slice(0, 20)) {

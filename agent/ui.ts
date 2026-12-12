@@ -163,14 +163,21 @@ export function statusLine(usage: UsageTracker): string {
 
 // ── Prompts ───────────────────────────────────────────────────────────────────
 
-export async function confirm(question: string): Promise<"yes" | "no" | "always"> {
-  if (!process.stdin.isTTY) return "no";
+export async function confirm(question: string, signal?: AbortSignal): Promise<"yes" | "no" | "always"> {
+  if (!process.stdin.isTTY || signal?.aborted) return "no";
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  const q  = `\n${accent("?")} ${bold(question)}  ${dim("y · n · a(lways)")}\n${green(">")} `;
-  const answer = (await rl.question(q)).trim().toLowerCase();
-  rl.close();
-  if (answer === "a" || answer === "always") return "always";
-  return answer === "y" || answer === "yes" ? "yes" : "no";
+  const onAbort = () => rl.close();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    const q  = `\n${accent("?")} ${bold(question)}  ${dim("y · n · a(lways)")}\n${green(">")} `;
+    const answer = (await rl.question(q).catch(() => "")).trim().toLowerCase();
+    if (signal?.aborted) return "no";
+    if (answer === "a" || answer === "always") return "always";
+    return answer === "y" || answer === "yes" ? "yes" : "no";
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    rl.close();
+  }
 }
 
 export async function prompt(): Promise<string | null> {

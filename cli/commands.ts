@@ -3,7 +3,7 @@
  *
  * Grouped by what they do:
  *
- *   Session    /clear /compact /exit
+ *   Session    /clear /compact /resume /exit
  *   Status     /status /cost /model /provider /budget
  *   History    /history /undo /files /diff
  *   Project    /init /query /tools /policy /audit
@@ -15,6 +15,7 @@ import path from "node:path";
 import type { CreatedAgent } from "../agent/start.js";
 import { printStatus } from "../agent/ui.js";
 import type { UsageTracker } from "../agent/usage.js";
+import { expandCommandTemplate, loadCustomCommands } from "./custom.js";
 
 export interface CommandContext {
   agent: CreatedAgent;
@@ -74,6 +75,36 @@ cmd("compact", {
   },
 });
 
+cmd("resume", {
+  description: "List saved sessions, or resume one by ID (or 'latest').",
+  usage: "/resume [<id> | latest]",
+  async run(args, ctx) {
+    const target = args.trim();
+    if (!target) {
+      const { listSessions } = await import("../agent/sessions.js");
+      const sessions = listSessions(ctx.agent.workspace?.root ?? ctx.agent.cwd, 10);
+      if (sessions.length === 0) {
+        console.log("\n  No saved sessions yet.\n");
+        return;
+      }
+      console.log("");
+      for (const s of sessions) {
+        const when = s.updatedAt.slice(0, 16).replace("T", " ");
+        console.log(`  ${s.id.slice(0, 8)}  ${when}  ${s.model.padEnd(22)} ${s.preview}`);
+      }
+      console.log("\n  Resume one: /resume <id>  (or /resume latest)\n");
+      return;
+    }
+    try {
+      const saved = await ctx.agent.resume(target);
+      console.log(`\n  Resumed ${saved.id.slice(0, 8)} (${saved.provider} / ${saved.model}): ${saved.preview}\n`);
+      return { refreshStatus: true };
+    } catch (err) {
+      console.log(`\n  ${(err as Error).message}\n`);
+    }
+  },
+});
+
 cmd("exit", {
   description: "Exit Forge.",
   run() {
@@ -109,11 +140,23 @@ cmd("cost", {
 });
 
 cmd("model", {
-  description: "Show the current model.",
-  run(_args, ctx) {
-    const { model } = ctx.agent.usage.model;
-    const { weights, runs } = ctx.agent.usage.model;
-    console.log(`\n  ${model}  ·  ${weights}  ·  ${runs}\n`);
+  description: "Show or switch the active model (carries conversation summary when switching).",
+  usage: "/model [<model> | <provider>/<model> | <provider>]",
+  async run(args, ctx) {
+    const target = args.trim();
+    if (!target) {
+      const { provider, model, weights, runs } = ctx.agent.usage.model;
+      console.log(`\n  ${provider} / ${model}  ·  ${weights}  ·  ${runs}\n`);
+      return;
+    }
+    try {
+      const { model, carried } = await ctx.agent.switchModel(target);
+      const note = carried ? " (conversation summarized and carried over)" : "";
+      console.log(`\n  Switched to ${model.provider} / ${model.model}${note}.\n`);
+      return { refreshStatus: true };
+    } catch (err) {
+      console.log(`\n  ${(err as Error).message}\n`);
+    }
   },
 });
 
@@ -316,8 +359,10 @@ cmd("agents", {
     console.log("");
     for (const t of loadAgentTypes(ctx.agent.cwd)) {
       const tools = t.tools ? t.tools.join(", ") : "all tools";
+      const target = [t.provider, t.model].filter(Boolean).join("/");
+      const meta = [target || null, tools, `up to ${t.maxSteps} steps`, t.source].filter(Boolean).join(" · ");
       console.log(`  ${t.name.padEnd(12)} ${t.description}`);
-      console.log(`  ${"".padEnd(12)} ${tools} · up to ${t.maxSteps} steps · ${t.source}`);
+      console.log(`  ${"".padEnd(12)} ${meta}`);
     }
     console.log("\n  Add your own as markdown files in .forge/agents/.\n");
   },
@@ -341,7 +386,11 @@ cmd("repomap", {
 
 cmd("telemetry", {
   description: "Show tool call stats for this session.",
-  async run() {
+  async run(_args, ctx) {
+    if (ctx.agent.telemetry) {
+      console.log(ctx.agent.telemetry.summary());
+      return;
+    }
     const { telemetry } = await import("../agent/telemetry.js");
     console.log(telemetry.summary());
   },
@@ -384,11 +433,20 @@ cmd("save", {
 
 cmd("help", {
   description: "List all slash commands.",
-  run() {
+  run(_args, ctx) {
     console.log("\n  Slash commands:\n");
     for (const [name, def] of registry) {
       const usage = def.usage ?? `/${name}`;
       console.log(`  ${usage.padEnd(24)} ${def.description}`);
+    }
+    const custom = loadCustomCommands(ctx.agent.cwd);
+    const extra = [...custom.values()].filter((c) => !registry.has(c.name));
+    if (extra.length > 0) {
+      console.log("\n  Custom commands:\n");
+      for (const c of extra) {
+        const usage = c.usage ?? `/${c.name}`;
+        console.log(`  ${usage.padEnd(24)} ${c.description} (${c.source})`);
+      }
     }
     console.log("");
   },
@@ -405,14 +463,24 @@ export async function runCommand(
   ctx: CommandContext,
 ): Promise<{ handled: boolean; result?: CommandResult }> {
   if (!line.startsWith("/")) return { handled: false };
-  const [name, ...rest] = line.slice(1).trim().split(/\s+/);
-  const command = registry.get(name ?? "");
-  if (!command) {
-    console.log(`\n  Unknown command: /${name}. Type /help for a list.\n`);
-    return { handled: true };
+  const trimmed = line.slice(1).trim();
+  const space = trimmed.search(/\s/);
+  const name = space === -1 ? trimmed : trimmed.slice(0, space);
+  const rawArgs = space === -1 ? "" : trimmed.slice(space + 1).trim();
+
+  const command = registry.get(name);
+  if (command) {
+    const result = await command.run(rawArgs, ctx);
+    return { handled: true, result: result ?? undefined };
   }
-  const result = await command.run(rest.join(" "), ctx);
-  return { handled: true, result: result ?? undefined };
+
+  const custom = loadCustomCommands(ctx.agent.cwd).get(name);
+  if (custom) {
+    return { handled: true, result: { inject: expandCommandTemplate(custom.template, rawArgs) } };
+  }
+
+  console.log(`\n  Unknown command: /${name}. Type /help for a list.\n`);
+  return { handled: true };
 }
 
 // Needed for /budget to mutate the readonly field — cast away readonly internally.

@@ -91,6 +91,8 @@ function isolatedNote(when: "start" | "end"): void {
 
 const HELP = `
   forge                          Start a conversation
+  forge --continue ["<request>"] Resume the most recent conversation
+  forge --resume <id> ["<req>"]  Resume a specific saved session
   forge "<request>"              Do one thing and exit
   forge --isolated ["<request>"] Work in a copy of the project: your files don't change
   forge --container ["<request>"] The same, with commands in a Docker container
@@ -126,14 +128,23 @@ async function startMcp(): Promise<McpConnection> {
 }
 
 /** One request, then exit. */
-async function once(request: string): Promise<void> {
+async function once(request: string, resumeTarget?: string): Promise<void> {
   await detectContextWindow();
   const mcp = await startMcp();
   isolatedNote("start");
   try {
     const agent = newAgent(mcp);
-    await runTurn(request, agent);
-    printStatus(agent.usage);
+    try {
+      if (resumeTarget) {
+        const saved = await agent.resume(resumeTarget);
+        terminal.note(`Resumed ${saved.id.slice(0, 8)} (${saved.provider} / ${saved.model}): ${saved.preview}`);
+      }
+      await runTurn(request, agent);
+      try { agent.save(request); } catch { /* persistence must never fail a turn */ }
+      printStatus(agent.usage);
+    } finally {
+      await agent.close();
+    }
   } finally {
     await mcp.close();
     isolatedNote("end");
@@ -142,12 +153,12 @@ async function once(request: string): Promise<void> {
 }
 
 /** A conversation: read a line, run a turn, show the status line, repeat. */
-async function chat(): Promise<void> {
+async function chat(resumeTarget?: string): Promise<void> {
   await detectContextWindow();
   const mcp = await startMcp();
   isolatedNote("start");
   try {
-    await conversation(mcp);
+    await conversation(mcp, resumeTarget);
   } finally {
     await mcp.close();
     isolatedNote("end");
@@ -155,36 +166,71 @@ async function chat(): Promise<void> {
   if (isolated) await review(isolated.copy);
 }
 
-async function conversation(mcp: McpConnection): Promise<void> {
+async function conversation(mcp: McpConnection, resumeTarget?: string): Promise<void> {
   let agent = newAgent(mcp);
+  if (resumeTarget) {
+    const saved = await agent.resume(resumeTarget);
+    terminal.note(`Resumed ${saved.id.slice(0, 8)} (${saved.provider} / ${saved.model}): ${saved.preview}`);
+  }
   let lastText = "";
 
   const ctx: CommandContext = {
     get agent() { return agent; },
-    reset() { agent = newAgent(mcp); lastText = ""; },
+    reset() {
+      const old = agent;
+      agent = newAgent(mcp);
+      lastText = "";
+      void old.close();
+    },
     lastText() { return lastText; },
   };
 
   printHeader(statusLine(agent.usage));
 
-  while (true) {
-    const line = await prompt();
-    if (line === null || line.trim() === "exit" || line.trim() === "quit") break;
-    if (line.trim() === "") continue;
-
-    const { handled, result } = await runCommand(line, ctx);
-    if (handled) {
-      if (result?.exit) break;
-      if (result?.refreshStatus) printStatus(agent.usage);
-      if (!result?.inject) continue;
-      // /compact injects a summary as the next user message.
-      lastText = await runTurn(result.inject, agent);
-      printStatus(agent.usage);
-      continue;
+  let activeTurn: AbortController | null = null;
+  const onSigint = () => {
+    if (activeTurn) {
+      activeTurn.abort();
+      return;
     }
+    process.exit(130);
+  };
+  process.on("SIGINT", onSigint);
+  try {
+    while (true) {
+      const line = await prompt();
+      if (line === null || line.trim() === "exit" || line.trim() === "quit") break;
+      if (line.trim() === "") continue;
 
-    lastText = await runTurn(line, agent);
-    printStatus(agent.usage);
+      const { handled, result } = await runCommand(line, ctx);
+      if (handled) {
+        if (result?.exit) break;
+        if (result?.refreshStatus) printStatus(agent.usage);
+        if (!result?.inject) continue;
+        // /compact injects a summary as the next user message.
+        activeTurn = new AbortController();
+        try {
+          lastText = await runTurn(result.inject, agent, activeTurn.signal);
+          try { agent.save(line); } catch { /* persistence must never fail a turn */ }
+        } finally {
+          activeTurn = null;
+        }
+        printStatus(agent.usage);
+        continue;
+      }
+
+      activeTurn = new AbortController();
+      try {
+        lastText = await runTurn(line, agent, activeTurn.signal);
+        try { agent.save(line); } catch { /* persistence must never fail a turn */ }
+      } finally {
+        activeTurn = null;
+      }
+      printStatus(agent.usage);
+    }
+  } finally {
+    process.off("SIGINT", onSigint);
+    await agent.close();
   }
 }
 
@@ -308,13 +354,26 @@ async function query(name: string): Promise<void> {
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
-  // --isolated or --container comes before the request: forge --isolated, or forge --container "<request>".
-  if (argv[0] === "--isolated" || argv[0] === "--container") {
-    const flag = argv.shift();
-    if (argv[0] !== undefined && !argv[0].includes(" ") && ["init", "providers", "doctor", "policy", "serve", "config", "query", "apply"].includes(argv[0])) {
-      throw new Error(`${flag} is for conversations and requests, not "forge ${argv[0]}".`);
+  let resumeTarget: string | undefined;
+  let isolatedFlag: string | undefined;
+
+  while (argv[0] === "--isolated" || argv[0] === "--container" || argv[0] === "--continue" || argv[0] === "-c" || argv[0] === "--resume") {
+    const flag = argv.shift()!;
+    if (flag === "--isolated" || flag === "--container") {
+      isolatedFlag = flag;
+    } else if (flag === "--continue" || flag === "-c") {
+      resumeTarget = "latest";
+    } else if (flag === "--resume") {
+      if (!argv[0] || argv[0].startsWith("-")) throw new Error("Usage: forge --resume <session-id>");
+      resumeTarget = argv.shift()!;
     }
-    if (flag === "--container") {
+  }
+
+  if (isolatedFlag) {
+    if (argv[0] !== undefined && !argv[0].includes(" ") && ["init", "providers", "doctor", "policy", "serve", "config", "query", "apply"].includes(argv[0])) {
+      throw new Error(`${isolatedFlag} is for conversations and requests, not "forge ${argv[0]}".`);
+    }
+    if (isolatedFlag === "--container") {
       terminal.note("Starting a container (the first time downloads its image)…");
       container = containerSession(process.cwd());
       isolated = container;
@@ -322,9 +381,12 @@ async function main(): Promise<void> {
       isolated = isolatedCopy(process.cwd());
     }
   }
+  if (resumeTarget && argv[0] !== undefined && !argv[0].includes(" ") && ["init", "providers", "doctor", "policy", "serve", "config", "query", "apply"].includes(argv[0])) {
+    throw new Error(`--continue / --resume is for conversations and requests, not "forge ${argv[0]}".`);
+  }
   const [command, ...rest] = argv;
 
-  if (command === undefined) return chat();
+  if (command === undefined) return chat(resumeTarget);
   if (command === "help" || command === "--help" || command === "-h") return console.log(HELP);
   if (command === "version" || command === "--version" || command === "-v") return console.log(VERSION);
   // An unknown option is a typo, not a request: don't send it to the model.
@@ -363,7 +425,7 @@ async function main(): Promise<void> {
   // "forge change <request>" is the old spelling of "forge <request>".
   const request = (command === "change" ? rest : [command, ...rest]).join(" ");
   if (request === "") throw new Error('Usage: forge "<request>"');
-  return once(request);
+  return once(request, resumeTarget);
 }
 
 main().catch((err) => {

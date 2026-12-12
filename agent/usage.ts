@@ -20,10 +20,12 @@ export class UsageTracker {
   contextUsed = 0;
   /** The context size right after the last compaction; what compaction can't shrink (system prompt, tools). */
   contextFloor = 0;
+  protected billedUsd = 0;
+  private hasPricedUsage = false;
   private files = new Map<string, { added: number; removed: number }>();
 
   constructor(
-    readonly model: ModelInfo,
+    public model: ModelInfo,
     /** Spending limit in dollars the person set with FORGE_BUDGET_USD, if any. */
     readonly budgetUsd: number | null = null,
   ) {}
@@ -34,6 +36,63 @@ export class UsageTracker {
     this.cachedTokens += usage.cachedTokens;
     this.outputTokens += usage.outputTokens;
     this.contextUsed = usage.inputTokens + usage.cachedTokens + usage.outputTokens;
+    if (this.model.price) {
+      this.billedUsd += replyCost(usage, this.model.price);
+      this.hasPricedUsage = true;
+    }
+  }
+
+  /** Record cost incurred by a child sub-agent (which may run on a different model/provider). */
+  addChildCost(costUsd: number): void {
+    this.billedUsd += costUsd;
+    this.hasPricedUsage = true;
+  }
+
+  /** Switch the active model mid-session while keeping accumulated tokens, cost, and line counts. */
+  switchModel(next: ModelInfo, contextUsed = 0): void {
+    this.model = next;
+    this.contextUsed = contextUsed;
+    this.contextFloor = 0;
+  }
+
+  /** Snapshot numeric usage counters for session persistence. */
+  exportState(): {
+    inputTokens: number;
+    cachedTokens: number;
+    outputTokens: number;
+    contextUsed: number;
+    contextFloor: number;
+    billedUsd: number;
+    hasPricedUsage: boolean;
+  } {
+    return {
+      inputTokens: this.inputTokens,
+      cachedTokens: this.cachedTokens,
+      outputTokens: this.outputTokens,
+      contextUsed: this.contextUsed,
+      contextFloor: this.contextFloor,
+      billedUsd: this.billedUsd,
+      hasPricedUsage: this.hasPricedUsage,
+    };
+  }
+
+  /** Restore counters from a saved session snapshot. */
+  restoreState(saved: {
+    inputTokens: number;
+    cachedTokens: number;
+    outputTokens: number;
+    contextUsed: number;
+    contextFloor: number;
+    billedUsd: number;
+    hasPricedUsage: boolean;
+  }): void {
+    this.inputTokens = saved.inputTokens;
+    this.cachedTokens = saved.cachedTokens;
+    this.outputTokens = saved.outputTokens;
+    this.contextUsed = saved.contextUsed;
+    this.contextFloor = saved.contextFloor;
+    this.billedUsd = saved.billedUsd;
+    this.hasPricedUsage = saved.hasPricedUsage;
   }
 
   /** Record lines changed in one file by a write or edit. */
@@ -44,10 +103,8 @@ export class UsageTracker {
 
   /** Estimated dollars spent so far, or null when the price is not known. */
   get costUsd(): number | null {
-    const price = this.model.price;
-    if (!price) return null;
-    const input = this.inputTokens + this.cachedTokens * CACHED_PRICE;
-    return (input * price.input + this.outputTokens * price.output) / 1_000_000;
+    if (!this.model.price && !this.hasPricedUsage) return null;
+    return this.billedUsd;
   }
 
   /** True once spending has reached the budget. */
@@ -56,8 +113,8 @@ export class UsageTracker {
   }
 
   /** A tracker for a sub-agent: its tokens, cost, lines and budget count here; this conversation's context size doesn't change. */
-  child(): UsageTracker {
-    return new ChildUsage(this);
+  child(model: ModelInfo = this.model): UsageTracker {
+    return new ChildUsage(this, model);
   }
 
   /** Paths of the files the agent has changed. */
@@ -90,7 +147,7 @@ export class UsageTracker {
 
     // Money: what it has cost, against the budget if one is set.
     const cost = this.costUsd;
-    if (model.runs === "local") {
+    if (model.runs === "local" && (cost === null || cost === 0)) {
       parts.push("free");
     } else if (cost !== null && this.budgetUsd !== null) {
       parts.push(`${dollars(cost)} used, ${dollars(Math.max(0, this.budgetUsd - cost))} left`);
@@ -105,6 +162,11 @@ export class UsageTracker {
     }
     return parts;
   }
+}
+
+function replyCost(usage: Usage, price: { input: number; output: number }): number {
+  const input = usage.inputTokens + usage.cachedTokens * CACHED_PRICE;
+  return (input * price.input + usage.outputTokens * price.output) / 1_000_000;
 }
 
 export function tokens(n: number): string {
@@ -123,8 +185,8 @@ function dollars(n: number): string {
 }
 
 class ChildUsage extends UsageTracker {
-  constructor(private readonly parent: UsageTracker) {
-    super(parent.model, parent.budgetUsd);
+  constructor(private readonly parent: UsageTracker, model: ModelInfo = parent.model) {
+    super(model, parent.budgetUsd);
   }
 
   override addReply(usage: Usage): void {
@@ -132,6 +194,7 @@ class ChildUsage extends UsageTracker {
     this.parent.inputTokens += usage.inputTokens;
     this.parent.cachedTokens += usage.cachedTokens;
     this.parent.outputTokens += usage.outputTokens;
+    if (this.model.price) this.parent.addChildCost(replyCost(usage, this.model.price));
   }
 
   override addLines(file: string, added: number, removed: number): void {

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runTurn, type Agent } from "../agent/loop.js";
+import { collect } from "../agent/providers/openai.js";
 import { resolveModel } from "../agent/models.js";
 import type { Reply, Session, ToolCall, ToolResult } from "../agent/types.js";
 import { UsageTracker } from "../agent/usage.js";
@@ -265,6 +266,76 @@ describe("runTurn", () => {
     const output = (received[1] as ToolResult[])[0].output;
     assert.ok(output.length < 31_000);
     assert.match(output, /output cut/);
+  });
+
+  test("an already-aborted signal stops before calling the model", async () => {
+    const { session, received } = script([says("never")]);
+    const a = agent(session);
+    const controller = new AbortController();
+    controller.abort();
+    const out = await runTurn("go", a, controller.signal);
+    assert.equal(out, "");
+    assert.equal(received.length, 0);
+    assert.deepEqual(a.log, ["note: Cancelled."]);
+  });
+
+  test("a reply stopped by abort notes Cancelled and returns partial text", async () => {
+    const aborted: Reply = { text: "partial ", toolCalls: [], usage: USAGE, stopped: "aborted" };
+    const { session } = script([aborted]);
+    const a = agent(session);
+    const out = await runTurn("go", a);
+    assert.equal(out, "partial ");
+    assert.equal(a.log.at(-1), "note: Cancelled.");
+  });
+
+  test("aborting mid-tool-batch skips remaining tools and stops the loop", async () => {
+    const controller = new AbortController();
+    let secondRan = false;
+    const tool1 = {
+      name: "t1",
+      description: "t1",
+      inputSchema: { type: "object" as const, properties: {}, required: [] },
+      access: () => ({ kind: "write" as const, path: "src/a.txt" }),
+      label: () => "t1",
+      run: async () => {
+        controller.abort();
+        return { output: "one" };
+      },
+    };
+    const tool2 = {
+      name: "t2",
+      description: "t2",
+      inputSchema: { type: "object" as const, properties: {}, required: [] },
+      access: () => ({ kind: "write" as const, path: "src/b.txt" }),
+      label: () => "t2",
+      run: async () => {
+        secondRan = true;
+        return { output: "two" };
+      },
+    };
+    const { session, received } = script([
+      wants(call("1", "t1", {}), call("2", "t2", {})),
+      says("never"),
+    ]);
+    const a = agent(session, { tools: [tool1, tool2] });
+    await runTurn("go", a, controller.signal);
+    assert.equal(secondRan, false);
+    assert.equal(received.length, 1);
+    assert.equal(a.log.at(-1), "note: Cancelled.");
+  });
+
+  test("collect() stops immediately when AbortSignal aborts mid-stream", async () => {
+    const controller = new AbortController();
+    async function* chunks() {
+      yield { id: "c1", object: "chat.completion.chunk" as const, created: 1, model: "m", choices: [{ index: 0, delta: { content: "Hel" }, finish_reason: null }] };
+      controller.abort();
+      yield { id: "c2", object: "chat.completion.chunk" as const, created: 1, model: "m", choices: [{ index: 0, delta: { content: "lo" }, finish_reason: "stop" as const }] };
+    }
+    const streamed: string[] = [];
+    const reply = await collect(chunks(), (d) => streamed.push(d), undefined, controller.signal);
+    assert.equal(reply.stopped, "aborted");
+    assert.equal(reply.text, "Hel");
+    assert.deepEqual(streamed, ["Hel"]);
   });
 });
 

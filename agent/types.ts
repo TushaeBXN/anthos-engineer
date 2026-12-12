@@ -33,21 +33,30 @@ export interface Reply {
   text: string;
   toolCalls: ToolCall[];
   usage: Usage;
-  /** done: finished · tools: wants tools run · cut_off: hit the output limit · refused: declined */
-  stopped: "done" | "tools" | "cut_off" | "refused";
+  /** done: finished · tools: wants tools run · cut_off: hit the output limit · refused: declined · aborted: cancelled */
+  stopped: "done" | "tools" | "cut_off" | "refused" | "aborted";
+}
+
+/** Provider-format conversation snapshot for persisting and resuming sessions. */
+export interface SessionState {
+  providerFormat: "anthropic" | "openai";
+  carry: string;
+  messages: unknown[];
 }
 
 /** A conversation with one model. It keeps its own message history. */
 export interface Session {
   /** onText, when given, receives the reply's text piece by piece as the model writes it. */
-  send(input: string | ToolResult[], onText?: (delta: string) => void): Promise<Reply>;
+  send(input: string | ToolResult[], onText?: (delta: string) => void, signal?: AbortSignal): Promise<Reply>;
   /**
    * Replace the conversation so far with a summary the model writes, to free context. `pending` is
    * input not yet sent (tool results, or a message); it is folded into the summary. The next send()
    * starts from the summary. If summarizing fails, the history is cleared and `fallback` is true.
    * Returns null when there is nothing to compact.
    */
-  compact?(pending: string | ToolResult[] | undefined, latestRequest: string): Promise<Compaction | null>;
+  compact?(pending: string | ToolResult[] | undefined, latestRequest: string, signal?: AbortSignal): Promise<Compaction | null>;
+  /** Export the current conversation state for persistence (`--continue` / `/resume`). */
+  snapshot?(): SessionState;
 }
 
 export interface Compaction {
@@ -81,7 +90,7 @@ export interface ToolOutput {
 /** A tool the agent can run. */
 export interface Tool extends ToolSpec {
   /** What this call touches, so the policy can be checked before it runs. */
-  access(input: Record<string, unknown>): Access;
+  access(input: Record<string, unknown>, cwd?: string): Access;
   /** A short, human-readable line for the terminal, e.g. "Edit src/api.ts". */
   label(input: Record<string, unknown>): string;
   /**
@@ -94,4 +103,5 @@ export interface Tool extends ToolSpec {
 /** Who is calling a tool. Sub-agents have their own agentId ("forge/explore"). */
 export interface ToolContext {
   agentId: string;
+  sessionId?: string;
 }

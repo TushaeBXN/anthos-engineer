@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { evaluate } from "./evaluator.js";
 import type { ActionRequest, ForgePolicy, PolicyDecisionRecord, Resource } from "./schema.js";
+import { extractRunnerCommand, parseGitSubcommand, splitChain, unwrapCommand } from "./shell.js";
 
 /** What a tool call touches. */
 export type Access =
@@ -123,23 +124,6 @@ function realPath(absolute: string): string {
 /** Things we cannot see through: substitution, variables, redirection, background jobs. */
 const OPAQUE = /\$\(|\$[A-Za-z_{@*#?$!0-9-]|`|[<>]|(?<!&)&(?!&)/;
 
-/** Programs that run the rest of the line as a command: what runs is the command after them. */
-const WRAPPERS = new Set(["env", "command", "exec", "nohup", "nice", "time", "timeout", "stdbuf", "sudo", "doas", "caffeinate"]);
-/** Shells: with -c they run a command given as text. */
-const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"]);
-/** Programs that run commands this check can't follow (from input, or built from arguments). */
-const RUNNERS = new Set(["eval", "xargs", "source", ".", "watch", "parallel", "script"]);
-/** find runs a command for each file with these. */
-const FIND_RUN = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-
-/** The program a word names, however it's written: /usr/bin/GIT, "git", git.exe → git. */
-function program(word: string | undefined): string {
-  return path.basename((word ?? "").replace(/^["']+|["']+$/g, "")).toLowerCase().replace(/\.exe$/, "");
-}
-
-const unquote = (text: string) => text.trim().replace(/^(["'])([\s\S]*)\1$/, "$2").replace(/^["']|["']$/g, "");
-
 /** A rule that would allow this doesn't apply to it: ask instead. A deny stays a deny. */
 function atMostAsk(v: Verdict, reason: string): Verdict {
   return v.decision === "allow" ? { decision: "ask", reason, records: v.records } : v;
@@ -148,7 +132,7 @@ function atMostAsk(v: Verdict, reason: string): Verdict {
 function checkShell(command: string, policy: ForgePolicy, who: Who, depth = 0): Verdict {
   // Check each command in a chain on its own, so `x && git push origin main`
   // is still denied by the rule that denies `git push origin main`.
-  const parts = command.split(/&&|\|\||[;|\n]/).map((p) => p.trim()).filter(Boolean);
+  const parts = splitChain(command);
   const verdicts = parts.map((part) => checkOneCommand(part, policy, who, depth));
   const records = verdicts.flatMap((v) => v.records);
 
@@ -163,22 +147,7 @@ function checkShell(command: string, policy: ForgePolicy, who: Who, depth = 0): 
 }
 
 function checkOneCommand(command: string, policy: ForgePolicy, who: Who, depth: number): Verdict {
-  const words = command.split(/\s+/).filter(Boolean);
-
-  // Skip VAR=value and wrappers (env, nohup, sudo, timeout 5, nice -n 10 ...) to the command that runs.
-  let start = 0;
-  for (;;) {
-    while (start < words.length && ASSIGNMENT.test(words[start]!)) start++;
-    if (start < words.length && WRAPPERS.has(program(words[start]))) {
-      start++;
-      while (start < words.length && (words[start]!.startsWith("-") || /^\d+(\.\d+)?[smhd]?$/.test(words[start]!) || ASSIGNMENT.test(words[start]!))) start++;
-      continue;
-    }
-    break;
-  }
-  const wrapped = start > 0;
-  const rest = words.slice(start);
-  const name = program(rest[0]);
+  const { rest, name, wrapped } = unwrapCommand(command);
   if (rest.length === 0) return verdict([ask("shell", command, "*", policy, who)]);
 
   if (name === "git") {
@@ -188,9 +157,8 @@ function checkOneCommand(command: string, policy: ForgePolicy, who: Who, depth: 
 
   // A shell given a command as text, eval, xargs, find -exec: check what can be seen for a deny,
   // but never allow on a rule, since what actually runs can differ from the text.
-  const c = SHELLS.has(name) ? rest.findIndex((w, i) => i > 0 && /^[-/][a-z]*c[a-z]*$/i.test(w)) : -1;
-  if (c > 0 || RUNNERS.has(name) || rest.some((w) => FIND_RUN.has(w))) {
-    const inner = c > 0 ? unquote(rest.slice(c + 1).join(" ")) : RUNNERS.has(name) ? unquote(rest.slice(1).join(" ")) : "";
+  const { isRunner, inner } = extractRunnerCommand(name, rest);
+  if (isRunner) {
     const v = inner && depth < 3 ? checkShell(inner, policy, who, depth + 1) : { decision: "ask" as const, reason: "", records: [] };
     return v.decision === "deny" ? v : { decision: "ask", reason: `Runs another command (${name}), which the policy can't see into`, records: v.records };
   }
@@ -207,8 +175,6 @@ function checkOneCommand(command: string, policy: ForgePolicy, who: Who, depth: 
   return verdict([ask("shell", command, "*", policy, who)]);
 }
 
-/** git's own options before the subcommand that take a value: git -C dir push, git -c key=value log. */
-const GIT_OPTION_VALUES = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--attr-source"]);
 /**
  * Options that make a git command that only looks do something else: write a file anywhere
  * (--output), read files outside the repository (--no-index), or run a program (--ext-diff,
@@ -222,12 +188,8 @@ function refName(word: string): string {
 }
 
 function checkGit(words: string[], policy: ForgePolicy, who: Who): Verdict {
-  let i = 1;
-  while (i < words.length && words[i]!.startsWith("-")) i += GIT_OPTION_VALUES.has(words[i]!) ? 2 : 1;
-  const globals = i > 1;
-  const sub = words[i];
+  const { sub, rest, globals } = parseGitSubcommand(words);
   if (sub === undefined) return verdict([ask("git", words.slice(1).join(" ") || "*", "*", policy, who)]);
-  const rest = words.slice(i + 1);
 
   const forced = sub === "push" && rest.some((w) =>
     w.startsWith("--force") || w === "--mirror" || (/^-[^-]/.test(w) && w.includes("f")) || (!w.startsWith("-") && w.startsWith("+")));

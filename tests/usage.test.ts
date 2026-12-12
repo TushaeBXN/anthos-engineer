@@ -121,4 +121,17 @@ describe("UsageTracker", () => {
     usage.addReply({ inputTokens: 10_000, cachedTokens: 0, outputTokens: 0 });
     assert.equal(usage.overBudget, true);
   });
+
+  test("switchModel updates model/context while keeping cumulative spend and line edits", () => {
+    const usage = new UsageTracker(resolveModel({}), 5);
+    usage.addReply({ inputTokens: 250_000, cachedTokens: 0, outputTokens: 0 }); // $1.00
+    usage.addLines("src/a.ts", 10, 2);
+
+    const local = resolveModel({ FORGE_PROVIDER: "ollama", FORGE_MODEL: "forge-deepseek" });
+    usage.switchModel(local, 400);
+    assert.equal(usage.model.provider, "ollama");
+    assert.equal(usage.contextUsed, 400);
+    assert.equal(usage.costUsd?.toFixed(2), "1.00");
+    assert.deepEqual(usage.linesChanged, { added: 10, removed: 2, files: 1 });
+  });
 });

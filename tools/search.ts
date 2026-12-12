@@ -1,6 +1,6 @@
 /** glob and grep — how the agent finds files and code. */
 import type { Tool } from "../agent/types.js";
-import { hostWorkspace } from "../agent/workspace.js";
+import { formatGrepMatch, hostWorkspace } from "../agent/workspace.js";
 
 const IGNORE = ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/.forge/**"];
 const MAX_FILES = 200;
@@ -43,14 +43,23 @@ export const grep: Tool = {
   access: () => ({ kind: "read", path: "." }),
   label: (input) => `Search ${input.pattern}`,
   async run(input, cwd, workspace = hostWorkspace(cwd)) {
+    const pattern = String(input.pattern);
     let regex: RegExp;
     try {
-      regex = new RegExp(String(input.pattern));
+      regex = new RegExp(pattern);
     } catch (err) {
       return { output: `Invalid regular expression: ${(err as Error).message}`, isError: true };
     }
 
-    const files = (await workspace.glob(String(input.files ?? "**/*"), IGNORE)).sort();
+    const fileGlob = input.files === undefined ? undefined : String(input.files);
+    const fast = await workspace.grep?.(pattern, fileGlob, IGNORE, MAX_MATCHES, MAX_FILE_BYTES);
+    if (fast) {
+      if (fast.matches.length === 0) return { output: "No matches." };
+      const suffix = fast.truncated ? `\n(stopped at ${MAX_MATCHES} matches; narrow the search)` : "";
+      return { output: fast.matches.join("\n") + suffix };
+    }
+
+    const files = (await workspace.glob(fileGlob ?? "**/*", IGNORE)).sort();
     const matches: string[] = [];
     for (const file of files) {
       const size = await workspace.size(file);
@@ -60,7 +69,7 @@ export const grep: Tool = {
       const lines = text.split("\n");
       for (let i = 0; i < lines.length; i++) {
         if (!regex.test(lines[i])) continue;
-        matches.push(`${file}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+        matches.push(formatGrepMatch(file, i + 1, lines[i]));
         if (matches.length >= MAX_MATCHES) {
           return { output: matches.join("\n") + `\n(stopped at ${MAX_MATCHES} matches; narrow the search)` };
         }

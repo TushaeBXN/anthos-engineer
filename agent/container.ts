@@ -18,7 +18,7 @@ import os from "node:os";
 import path from "node:path";
 import { containerImage, sandboxSettings } from "./models.js";
 import { isolatedCopy, type IsolatedCopy } from "./isolate.js";
-import type { ExecResult, Workspace } from "./workspace.js";
+import { createBackgroundProcess, type ExecResult, type Workspace } from "./workspace.js";
 
 /** Where docker usually is, when it isn't on PATH (Docker Desktop puts it in ~/.docker/bin). */
 const DOCKER_PLACES = [
@@ -118,6 +118,16 @@ export function containerSession(project: string, env: Record<string, string | u
           },
         );
       });
+    },
+    spawnBackground(file, args, options = {}) {
+      return Promise.resolve(
+        createBackgroundProcess(
+          docker,
+          ["exec", "--workdir", isolated.copy, name, file, ...args],
+          isolated.copy,
+          options.maxBuffer ?? 200_000,
+        ),
+      );
     },
   };
 

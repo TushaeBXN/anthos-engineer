@@ -9,6 +9,7 @@
  */
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { extractRunnerCommand, parseGitSubcommand, splitChain, unwrapCommand } from "../policy/shell.js";
 
 export interface SecretFinding {
   kind: string;
@@ -26,19 +27,15 @@ export interface PushScan {
   findings: SecretFinding[];
 }
 
-/** True when a shell command (or any command in a chain) is a git push. */
-export function isGitPush(command: string): boolean {
-  return command.split(/&&|\|\||[;|\n]/).some((part) => {
-    const words = part.trim().split(/\s+/);
-    if (words[0] !== "git") return false;
-    // Skip git's own options (git -C dir push, git -c k=v push) to find the subcommand.
-    for (let i = 1; i < words.length; i++) {
-      const word = words[i]!;
-      if (word === "-C" || word === "-c") { i++; continue; }
-      if (word.startsWith("-")) continue;
-      return word === "push";
-    }
-    return false;
+/** True when a shell command (or any command in a chain, wrapper, or subshell) is a git push. */
+export function isGitPush(command: string, depth = 0): boolean {
+  if (depth > 3) return false;
+  return splitChain(command).some((part) => {
+    const { rest, name } = unwrapCommand(part);
+    if (rest.length === 0) return false;
+    if (name === "git") return parseGitSubcommand(rest).sub === "push";
+    const { isRunner, inner } = extractRunnerCommand(name, rest);
+    return isRunner && inner ? isGitPush(inner, depth + 1) : false;
   });
 }
 

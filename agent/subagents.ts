@@ -13,13 +13,15 @@
  *   description: Reviews a diff for bugs
  *   tools: read, grep, glob
  *   maxSteps: 15
- *   model: some-other-model     (optional; same provider)
+ *   provider: ollama            (optional; defaults to the parent's provider)
+ *   model: some-other-model     (optional)
  *   ---
  *   Instructions for this agent.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { runTurn, type Agent } from "./loop.js";
+import type { ModelInfo } from "./models.js";
 import type { Session, Tool, ToolSpec } from "./types.js";
 import type { Screen } from "./ui.js";
 
@@ -29,6 +31,7 @@ export interface AgentType {
   /** Tool names this agent may use; null means all of the parent's tools. */
   tools: string[] | null;
   maxSteps: number;
+  provider?: string;
   model?: string;
   instructions: string;
   source: string;
@@ -88,11 +91,13 @@ export function parseAgentFile(text: string, source: string): AgentType | null {
   if (!name || !/^[\w-]+$/.test(name)) return null;
   const steps = Number(fields.get("maxSteps"));
   const tools = fields.get("tools");
+  const provider = fields.get("provider")?.toLowerCase() || undefined;
   return {
     name,
     description: fields.get("description") || "Custom agent.",
     tools: tools ? tools.split(",").map((t) => t.trim()).filter(Boolean) : null,
     maxSteps: Number.isInteger(steps) && steps > 0 ? steps : DEFAULT_STEPS,
+    ...(provider ? { provider } : {}),
     model: fields.get("model") || undefined,
     instructions: match[2]!.trim(),
     source,
@@ -102,8 +107,10 @@ export function parseAgentFile(text: string, source: string): AgentType | null {
 export interface TaskDeps {
   /** The agent that owns this tool (read when the tool runs, since it is built after the tool). */
   parent: () => Agent;
-  /** A new conversation with the given instructions and tools; model overrides the parent's model name. */
-  newSession(system: string, tools: ToolSpec[], model?: string): Session;
+  /** Optionally resolve a ModelInfo when the sub-agent overrides provider or model. */
+  resolveChildModel?(provider?: string, model?: string): Promise<ModelInfo> | ModelInfo;
+  /** A new conversation with the given instructions and tools; model/provider override the parent's. */
+  newSession(system: string, tools: ToolSpec[], model?: string, provider?: string, resolvedModel?: ModelInfo): Session;
   /** The parent's own system prompt: Forge's rules, project instructions and repo map. */
   basePrompt: string;
   types: AgentType[];
@@ -141,17 +148,25 @@ export function makeTaskTool(deps: TaskDeps): Tool {
       // Children never get the task tool, so they cannot start children of their own.
       const tools = parent.tools.filter((t) => t.name !== "task" && (type.tools === null || type.tools.includes(t.name)));
       const system = [CHILD_PROMPT, type.instructions, deps.basePrompt].filter(Boolean).join("\n\n");
+      let childModel: ModelInfo | undefined;
+      let session: Session;
+      try {
+        childModel = await deps.resolveChildModel?.(type.provider, type.model);
+        session = deps.newSession(system, tools, childModel?.model ?? type.model, childModel?.provider ?? type.provider, childModel);
+      } catch (err) {
+        return { output: `Could not start "${name}" sub-agent: ${(err as Error).message}`, isError: true };
+      }
       const child: Agent = {
         ...parent,
-        session: deps.newSession(system, tools, type.model),
+        session,
         tools,
-        usage: parent.usage.child(),
+        usage: parent.usage.child(childModel),
         screen: childScreen(parent.screen, name),
         who: { ...parent.who, agentId: `${parent.who.agentId}/${name}` },
         maxSteps: type.maxSteps,
       };
 
-      const report = (await runTurn(String(input.prompt), child)).trim();
+      const report = (await runTurn(String(input.prompt), child, parent.signal)).trim();
       if (!report) {
         return { output: "The sub-agent stopped without a report (step limit, budget, or the model declined).", isError: true };
       }

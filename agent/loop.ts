@@ -15,7 +15,7 @@ import type { Reply, Session, Tool, ToolCall, ToolResult, ToolSpec } from "./typ
 import type { Screen } from "./ui.js";
 import type { Workspace } from "./workspace.js";
 import type { UsageTracker } from "./usage.js";
-import { telemetry } from "./telemetry.js";
+import { Telemetry, telemetry as defaultTelemetry } from "./telemetry.js";
 import { CONTINUE, estimateTokens, shouldCompact } from "./compaction.js";
 import { compactAt } from "./models.js";
 import { tokens } from "./usage.js";
@@ -66,10 +66,29 @@ export interface Agent {
   audit(record: PolicyDecisionRecord): void;
   /** Stop after this many model requests in one turn (default 50). */
   maxSteps?: number;
+  /** Per-session tool telemetry and circuit breaker (falls back to process default when omitted). */
+  telemetry?: Telemetry;
+  /** Optional signal to cancel an in-flight turn or stream. */
+  signal?: AbortSignal;
 }
 
 /** Run one turn: from the person's message to the model's final answer. */
-export async function runTurn(message: string, agent: Agent): Promise<string> {
+export async function runTurn(message: string, agent: Agent, signal?: AbortSignal): Promise<string> {
+  const prevSignal = agent.signal;
+  if (signal !== undefined) agent.signal = signal;
+  try {
+    return await runTurnLoop(message, agent);
+  } finally {
+    agent.signal = prevSignal;
+  }
+}
+
+async function runTurnLoop(message: string, agent: Agent): Promise<string> {
+  if (agent.signal?.aborted) {
+    agent.screen.note("Cancelled.");
+    return "";
+  }
+
   // Prepend relevant memories from Engram if available.
   const memories = await autoRecall(message);
   let input: string | ToolResult[] = memories
@@ -78,6 +97,10 @@ export async function runTurn(message: string, agent: Agent): Promise<string> {
 
   let askedForAnswer = false;
   for (let step = 0; step < (agent.maxSteps ?? 50); step++) {
+    if (agent.signal?.aborted) {
+      agent.screen.note("Cancelled.");
+      return "";
+    }
     if (agent.usage.overBudget) {
       agent.screen.note("Budget reached. Raise FORGE_BUDGET_USD to continue.");
       return "";
@@ -88,6 +111,10 @@ export async function runTurn(message: string, agent: Agent): Promise<string> {
     const window = agent.usage.model.contextWindow;
     if (agent.session.compact && shouldCompact(agent.usage.contextUsed, input, window, compactAt(), agent.usage.contextFloor)) {
       compacted = await compact(agent, input, message);
+      if (agent.signal?.aborted) {
+        agent.screen.note("Cancelled.");
+        return "";
+      }
       if (compacted) input = CONTINUE;
     }
 
@@ -104,17 +131,22 @@ export async function runTurn(message: string, agent: Agent): Promise<string> {
           stream(delta);
         }
       : undefined;
-    let reply: Reply;
+    let reply: Reply | undefined;
     try {
-      reply = await agent.session.send(input, onText);
+      reply = await agent.session.send(input, onText, agent.signal);
     } finally {
       agent.screen.working(false);
       // A reply that broke off mid-stream still has its line ended.
-      if (streamed) agent.screen.endStream?.(reply! ? reply.text : "");
+      if (streamed) agent.screen.endStream?.(reply ? reply.text : "");
     }
     agent.usage.addReply(reply.usage);
     if (compacted) agent.usage.contextFloor = reply.usage.inputTokens + reply.usage.cachedTokens;
     if (!streamed && reply.text.trim()) agent.screen.say(reply.text);
+
+    if (reply.stopped === "aborted") {
+      agent.screen.note("Cancelled.");
+      return reply.text;
+    }
 
     if (reply.stopped === "refused") {
       agent.screen.note("The model declined this request.");
@@ -158,7 +190,7 @@ export async function compact(agent: Agent, pending: string | ToolResult[] | und
   const before = agent.usage.contextUsed + estimateTokens(pending);
   agent.screen.note(`Context ${tokens(before)}${window ? ` of ${tokens(window)}` : ""}: summarizing the conversation to make room.`);
   agent.screen.working(true);
-  const result = await agent.session.compact!(pending, latestRequest).finally(() => agent.screen.working(false));
+  const result = await agent.session.compact!(pending, latestRequest, agent.signal).finally(() => agent.screen.working(false));
   if (!result) return false;
   agent.usage.addReply(result.usage);
   // The next request starts from the summary; until it reports its real size, count the summary.
@@ -185,8 +217,18 @@ async function runToolsParallel(calls: ToolCall[], agent: Agent): Promise<ToolRe
     batch = [];
   };
   for (let i = 0; i < calls.length; i++) {
+    if (agent.signal?.aborted) {
+      for (const idx of batch) results[idx] = failed(calls[idx]!, "Cancelled.");
+      batch = [];
+      for (let j = i; j < calls.length; j++) results[j] = failed(calls[j]!, "Cancelled.");
+      return results;
+    }
     if (changesThings(calls[i]!, agent)) {
       await flush();
+      if (agent.signal?.aborted) {
+        for (let j = i; j < calls.length; j++) results[j] = failed(calls[j]!, "Cancelled.");
+        return results;
+      }
       results[i] = await runTool(calls[i]!, agent);
     } else {
       batch.push(i);
@@ -213,8 +255,9 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
   const problem = checkInput(tool.inputSchema, call.input);
   if (problem) return failed(call, `${problem} Call ${tool.name} again with corrected input.`);
 
+  const stats = agent.telemetry ?? defaultTelemetry;
   const label = tool.label(call.input);
-  const access = tool.access(call.input);
+  const access = tool.access(call.input, agent.workspace?.root ?? agent.cwd);
   const verdict: Verdict = check(access, agent.policy, agent.who, agent.cwd);
   // An MCP tool can change things Forge can't see, so its arguments are logged too, with secrets masked.
   const args = access.kind === "mcp" ? auditArgs(call.input) : undefined;
@@ -223,7 +266,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
 
   if (verdict.decision === "deny") {
     agent.screen.activity(label, "not allowed", true);
-    telemetry.record(call.name, false, 0, "denied by policy", true);
+    stats.record(call.name, false, 0, "denied by policy", true);
     return failed(
       call,
       `Not allowed by policy: ${verdict.reason}. Do not retry or work around it with another tool or address. ` +
@@ -260,7 +303,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
         timestamp: new Date().toISOString(),
       });
       agent.screen.activity(label, "blocked: possible secret", true);
-      telemetry.record(call.name, false, 0, "push blocked by secret check", true);
+      stats.record(call.name, false, 0, "push blocked by secret check", true);
       return failed(
         call,
         `Push blocked: Forge found what look like secrets in commits that haven't been pushed (${scan.scanner}):\n${found}\n` +
@@ -273,7 +316,7 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
   if (verdict.decision === "ask" && agent.interactive === false) {
     audit(humanDecision(access, false, agent.who, "Refused: no one was there to approve it"));
     agent.screen.activity(label, "needs approval, no one to ask", true);
-    telemetry.record(call.name, false, 0, "unattended", true);
+    stats.record(call.name, false, 0, "unattended", true);
     return failed(
       call,
       `This needs the user's approval (${verdict.reason}), and no one is available to give it, so it was not run. ` +
@@ -285,28 +328,31 @@ async function runTool(call: ToolCall, agent: Agent): Promise<ToolResult> {
     audit(humanDecision(access, approved, agent.who));
     if (!approved) {
       agent.screen.activity(label, "declined", true);
-      telemetry.record(call.name, false, 0, "declined by user", true);
+      stats.record(call.name, false, 0, "declined by user", true);
       return failed(call, "The user declined this action. Ask them how they would like to proceed.");
     }
   }
 
   // Circuit breaker: if this tool has failed too many times in a row, stop trying.
-  if (telemetry.isTripped(call.name)) {
+  if (stats.isTripped(call.name)) {
     agent.screen.activity(label, "circuit tripped", true);
     return failed(call, `Tool "${call.name}" has failed repeatedly. Try a different approach.`);
   }
 
   const t0 = Date.now();
   try {
-    const result = await tool.run(call.input, agent.workspace?.root ?? agent.cwd, agent.workspace, { agentId: agent.who.agentId });
+    const result = await tool.run(call.input, agent.workspace?.root ?? agent.cwd, agent.workspace, {
+      agentId: agent.who.agentId,
+      sessionId: agent.who.sessionId,
+    });
     const durationMs = Date.now() - t0;
-    telemetry.record(call.name, !result.isError, durationMs, result.isError ? result.output : undefined);
+    stats.record(call.name, !result.isError, durationMs, result.isError ? result.output : undefined);
     if (result.lines) agent.usage.addLines(result.lines.file, result.lines.added, result.lines.removed);
     const detail = result.isError ? "failed" : result.lines ? `+${result.lines.added} −${result.lines.removed}` : undefined;
     agent.screen.activity(label, detail, result.isError);
     return { id: call.id, output: shorten(result.output), isError: result.isError ?? false };
   } catch (err) {
-    telemetry.record(call.name, false, Date.now() - t0, (err as Error).message);
+    stats.record(call.name, false, Date.now() - t0, (err as Error).message);
     agent.screen.activity(label, "failed", true);
     return failed(call, (err as Error).message);
   }

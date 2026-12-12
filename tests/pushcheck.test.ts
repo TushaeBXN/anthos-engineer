@@ -46,11 +46,26 @@ function commit(cwd: string, file: string, content: string): void {
 }
 
 describe("push check — what counts as a push", () => {
-  test("git push in any form, alone or in a chain", () => {
-    for (const command of ["git push", "git push origin main", "npm test && git push", "git -C sub push", "git -c x=y push -u origin b"]) {
+  test("git push in any form, alone, chained, or wrapped", () => {
+    for (const command of [
+      "git push",
+      "git push origin main",
+      "npm test && git push",
+      "git -C sub push",
+      "git -c x=y push -u origin b",
+      "git --git-dir /tmp/repo.git push origin main",
+      "env git push origin main",
+      "GIT_TRACE=1 git push origin main",
+      "/usr/bin/git push origin main",
+      "timeout 10 git push",
+      'sh -c "git push origin main"',
+      'bash -lc "npm test && git push"',
+      "eval git push",
+      "echo origin | xargs git push",
+    ]) {
       assert.equal(isGitPush(command), true, command);
     }
-    for (const command of ["git status", "git log --grep push", "echo git push", "git commit -m push"]) {
+    for (const command of ["git status", "git log --grep push", "echo git push", "git commit -m push", 'sh -c "git status"']) {
       assert.equal(isGitPush(command), false, command);
     }
   });
@@ -136,6 +151,26 @@ describe("push check — in the agent loop", () => {
     assert.match(result.output, /Push blocked: .*secrets/);
     assert.match(result.output, /config\.ts/);
     assert.ok(audit.some((line) => /^deny: Push blocked/.test(line)), "recorded in the audit log");
+  });
+
+  test("a wrapped push (env git push) with a key in it is also blocked", async () => {
+    const { cwd, remote } = repo();
+    commit(cwd, "config.ts", `const key = "${fakeAnthropicKey()}";\n`);
+    const before = git(remote, "rev-parse", "main");
+    const wrappedPush: Reply = {
+      text: "",
+      toolCalls: [{ id: "1", name: "bash", input: { command: "env git push origin main" } }],
+      usage: USAGE,
+      stopped: "tools",
+    };
+    const { a, received, asked } = agent(cwd, [wrappedPush, done], true);
+    await runTurn("push it", a);
+
+    assert.equal(git(remote, "rev-parse", "main"), before, "nothing reached the remote");
+    assert.deepEqual(asked, [], "not offered for approval");
+    const result = (received[1] as ToolResult[])[0]!;
+    assert.equal(result.isError, true);
+    assert.match(result.output, /Push blocked: .*secrets/);
   });
 
   test("a clean push still asks, and the question says what was checked", async () => {

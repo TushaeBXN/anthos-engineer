@@ -36,7 +36,6 @@ export class Telemetry {
 
   constructor(logDir = ".forge") {
     const dir = path.resolve(process.cwd(), logDir);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     this.logPath = path.join(dir, "telemetry.ndjson");
   }
 
@@ -71,6 +70,8 @@ export class Telemetry {
       ...(error ? { error } : {}),
     };
 
+    const dir = path.dirname(this.logPath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.appendFileSync(this.logPath, JSON.stringify(event) + "\n", "utf8");
   }
 

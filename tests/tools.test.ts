@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { bash } from "../tools/bash.js";
-import { countChangedLines, edit, makeWriteTools, nearMiss, read, write } from "../tools/files.js";
+import { bash, makeBashTools } from "../tools/bash.js";
+import { countChangedLines, edit, makeFileTools, makeWriteTools, nearMiss, read, write } from "../tools/files.js";
+import { buildRgArgs, hostWorkspace, parseRgJson, runRipgrep } from "../agent/workspace.js";
 import { UndoStack } from "../agent/undo.js";
 import { glob, grep } from "../tools/search.js";
 
@@ -76,6 +77,21 @@ describe("write", () => {
     await edit.run({ path: "a.ts", old_string: "a", new_string: "b" }, cwd, undefined, me);
     const again = await write.run({ path: "a.ts", content: "c\n" }, cwd, undefined, me);
     assert.notEqual(again.isError, true);
+  });
+
+  test("separate sessions with the same agentId do not share seen state", async () => {
+    const cwd = project({ "a.ts": "one\n" });
+    const sessionA = makeFileTools();
+    const sessionB = makeFileTools();
+    const ctxA = { agentId: "forge", sessionId: "sA" };
+    const ctxB = { agentId: "forge", sessionId: "sB" };
+
+    await sessionA.read.run({ path: "a.ts" }, cwd, undefined, ctxA);
+    await sessionB.edit.run({ path: "a.ts", old_string: "one", new_string: "two" }, cwd, undefined, ctxB);
+
+    const stale = await sessionA.write.run({ path: "a.ts", content: "from A\n" }, cwd, undefined, ctxA);
+    assert.equal(stale.isError, true);
+    assert.match(stale.output, /changed since you last read it/);
   });
 });
 
@@ -190,6 +206,60 @@ describe("glob and grep", () => {
     assert.equal((await glob.run({ pattern: "*.py" }, cwd)).output, "No files match.");
     assert.equal((await grep.run({ pattern: "zzz" }, cwd)).output, "No matches.");
   });
+
+  test("ripgrep args, JSON parsing, early stop, and fallback to JS on exit 2 or missing binary", async () => {
+    assert.deepEqual(
+      buildRgArgs("foo", "*.md", ["**/node_modules/**"], 100, 1_000_000),
+      ["--json", "--sort", "path", "--max-filesize", "1000000", "--glob", "!**/node_modules/**", "--glob", "/*.md", "--max-count", "100", "--", "foo", "."],
+    );
+
+    const jsonLines = [
+      JSON.stringify({ type: "begin", data: {} }),
+      JSON.stringify({ type: "match", data: { path: { text: "./src/a:b.ts" }, line_number: 4, lines: { text: "  const x = 1;  \n" } } }),
+      JSON.stringify({ type: "match", data: { path: { text: "src/c.ts" }, line_number: 9, lines: { text: "y".repeat(250) + "\n" } } }),
+      JSON.stringify({ type: "match", data: { path: { text: "src/d.ts" }, line_number: 1, lines: { text: "extra\n" } } }),
+    ].join("\n");
+    const parsed = parseRgJson(jsonLines, 2);
+    assert.equal(parsed.truncated, true);
+    assert.deepEqual(parsed.matches, [
+      "src/a:b.ts:4: const x = 1;",
+      `src/c.ts:9: ${"y".repeat(200)}`,
+    ]);
+
+    const binDir = project({});
+    const fakeRg = path.join(binDir, "fake-rg");
+    const sampleMatch = JSON.stringify({
+      type: "match",
+      data: { path: { text: "src/a.ts" }, line_number: 1, lines: { text: "export function alpha() {}\n" } },
+    });
+    fs.writeFileSync(
+      fakeRg,
+      `#!/bin/sh
+if echo "$*" | grep -q "ERR2"; then exit 2; fi
+if echo "$*" | grep -q "NONE"; then exit 1; fi
+cat << 'EOF'
+${sampleMatch}
+EOF
+`,
+      { mode: 0o755 },
+    );
+
+    assert.deepEqual(await runRipgrep(cwd, "alpha", undefined, [], 100, 1_000_000, fakeRg), {
+      matches: ["src/a.ts:1: export function alpha() {}"],
+      truncated: false,
+    });
+    assert.deepEqual(await runRipgrep(cwd, "NONE", undefined, [], 100, 1_000_000, fakeRg), {
+      matches: [],
+      truncated: false,
+    });
+    assert.equal(await runRipgrep(cwd, "ERR2", undefined, [], 100, 1_000_000, fakeRg), null);
+    assert.equal(await runRipgrep(cwd, "alpha", undefined, [], 100, 1_000_000, path.join(binDir, "missing-rg")), null);
+
+    // When workspace.grep returns null, grep tool falls back to glob+readFile on that workspace.
+    const base = hostWorkspace(cwd);
+    const result = await grep.run({ pattern: "function alpha" }, cwd, { ...base, grep: async () => null });
+    assert.equal(result.output, "src/a.ts:1: export function alpha() {}");
+  });
 });
 
 describe("bash", () => {
@@ -209,6 +279,55 @@ describe("bash", () => {
   test("runs in the project folder", async () => {
     const cwd = fs.realpathSync(project({}));
     assert.equal((await bash.run({ command: "pwd" }, cwd)).output, cwd);
+  });
+
+  test("background: true starts a process, streams incremental output, and stops cleanly with bash_kill", async () => {
+    const cwd = fs.realpathSync(project({}));
+    const { bash: bgBash, bashOutput, bashKill, close } = makeBashTools();
+    try {
+      const started = await bgBash.run(
+        { command: "echo ready; sleep 0.4; echo tick; sleep 10", background: true },
+        cwd,
+      );
+      assert.equal(started.isError, undefined);
+      assert.match(started.output, /Started background task bg-1/);
+      const id = /bg-\d+/.exec(started.output)![0];
+
+      // Read incremental output until both "ready" and "tick" arrive (without duplicating prior chunks).
+      let combined = started.output;
+      let lastOut: { output: string; isError?: boolean } = { output: "" };
+      for (let i = 0; i < 5 && !combined.includes("tick"); i++) {
+        lastOut = await bashOutput.run({ id, wait_ms: 2000 }, cwd);
+        assert.ok(!lastOut.isError);
+        assert.match(lastOut.output, /\[bg-1\] running/);
+        combined += "\n" + lastOut.output;
+      }
+      assert.match(combined, /ready/);
+      assert.match(combined, /tick/);
+
+      // Second read immediately sees no duplicate output.
+      const out2 = await bashOutput.run({ id, wait_ms: 0 }, cwd);
+      assert.match(out2.output, /\(no new output\)/);
+
+      const stopped = await bashKill.run({ id }, cwd);
+      assert.equal(stopped.isError, undefined);
+      assert.match(stopped.output, /Stopped bg-1/);
+
+      // Reading or killing a removed task reports an error.
+      assert.equal((await bashOutput.run({ id }, cwd)).isError, true);
+      assert.equal((await bashKill.run({ id }, cwd)).isError, true);
+
+      // A background command that crashes immediately returns an error instead of a dead task id.
+      const crashed = await bgBash.run({ command: "echo boom >&2; exit 4", background: true }, cwd);
+      assert.equal(crashed.isError, true);
+      assert.match(crashed.output, /boom/);
+      assert.match(crashed.output, /exit code 4/);
+
+      // A background command still exposes shell access to the policy check.
+      assert.deepEqual(bgBash.access({ command: "npm run dev", background: true }), { kind: "shell", command: "npm run dev" });
+    } finally {
+      await close();
+    }
   });
 });
 

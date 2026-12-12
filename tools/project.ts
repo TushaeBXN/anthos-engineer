@@ -1,6 +1,6 @@
 /** find_dependents and verify — Forge's own knowledge of the project. */
 import type { Tool } from "../agent/types.js";
-import { VERIFY_COMMANDS, runVerificationChain } from "../verify/chain.js";
+import { runVerificationChain, verifyCommands } from "../verify/chain.js";
 
 export const findDependents: Tool = {
   name: "find_dependents",
@@ -54,8 +54,8 @@ export const verify: Tool = {
     "Check the project: type check, tests, then lint. Every stage runs even if an earlier one fails. " +
     "Run it after you change code, and fix what it reports.",
   inputSchema: { type: "object", properties: {}, required: [] },
-  // It runs the type checker, the tests and the linter, so the policy checks it as those commands.
-  access: () => ({ kind: "shell", command: VERIFY_COMMANDS }),
+  // It runs the detected type check, test, and lint commands, so the policy checks those exact commands.
+  access: (_input, cwd) => ({ kind: "shell", command: verifyCommands(cwd) }),
   label: () => "Verify",
   async run(_input, cwd, workspace) {
     const result = await runVerificationChain(workspace ?? cwd);

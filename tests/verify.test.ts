@@ -4,7 +4,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { runVerificationChain } from "../verify/chain.js";
+import { runVerificationChain, verifyCommands } from "../verify/chain.js";
+import type { Workspace } from "../agent/workspace.js";
+import { verify } from "../tools/project.js";
 
 const PROJECT_ROOT = path.resolve(fileURLToPath(import.meta.url), "../..");
 const REAL_TSC = path.join(PROJECT_ROOT, "node_modules", ".bin", "tsc");
@@ -131,5 +133,62 @@ describe("verification chain — lint skipped when no ESLint config", () => {
 
     assert.equal(lint.skipped, true);
     assert.match(lint.skipReason ?? "", /ESLint/);
+  });
+});
+
+describe("verification chain — multi-language stacks", () => {
+  function fakeWorkspace(files: Record<string, string>, failBinary?: string): { ws: Workspace; ran: string[] } {
+    const ran: string[] = [];
+    const ws: Workspace = {
+      root: "/fake",
+      resolve: (f) => `/fake/${f}`,
+      readFile: async (f) => files[f] ?? "",
+      writeFile: async () => {},
+      size: async (f) => (f in files ? files[f]!.length : null),
+      exists: async (f) => f in files,
+      glob: async () => [],
+      exec: async (bin, args, opts) => {
+        if (opts.sandbox !== false) ran.push([bin, ...args].join(" "));
+        const fail = failBinary && bin === failBinary;
+        return { stdout: "", stderr: fail ? `${bin} failed` : "", code: fail ? 1 : 0, timedOut: false, setAside: "", hint: "" };
+      },
+    };
+    return { ws, ran };
+  }
+
+  test("detects Rust, Go, Python, and Swift stacks", async () => {
+    const rust = fakeWorkspace({ "Cargo.toml": "[package]\nname = \"demo\"\n" });
+    const rustRes = await runVerificationChain(rust.ws);
+    assert.equal(rustRes.passed, true);
+    assert.deepEqual(rust.ran, ["cargo check --all-targets", "cargo test", "cargo clippy --all-targets"]);
+
+    const go = fakeWorkspace({ "go.mod": "module example.com/m\n", ".golangci.yml": "" });
+    const goRes = await runVerificationChain(go.ws);
+    assert.equal(goRes.passed, true);
+    assert.deepEqual(go.ran, ["go vet ./...", "go test ./...", "golangci-lint run"]);
+
+    const py = fakeWorkspace({
+      "pyproject.toml": "[tool.mypy]\n[tool.pytest.ini_options]\n[tool.ruff]\n",
+    }, "pytest");
+    const pyRes = await runVerificationChain(py.ws);
+    assert.equal(pyRes.passed, false);
+    assert.deepEqual(py.ran, ["mypy .", "pytest", "ruff check ."]);
+    assert.equal(pyRes.stages.find((s) => s.stage === "ruff")?.passed, true, "lint still runs after pytest fails");
+
+    const swift = fakeWorkspace({ "Package.swift": "// swift-tools-version:6.0\n", ".swiftlint.yml": "" });
+    const swiftRes = await runVerificationChain(swift.ws);
+    assert.equal(swiftRes.passed, true);
+    assert.deepEqual(swift.ran, ["swift build", "swift test", "swiftlint"]);
+  });
+
+  test("verifyCommands and verify.access report detected commands for policy checks", async () => {
+    const pyDir = await fs.mkdtemp(path.join(os.tmpdir(), "forge-py-"));
+    try {
+      await fs.writeFile(path.join(pyDir, "requirements.txt"), "flask\n", "utf8");
+      assert.equal(verifyCommands(pyDir), "python3 -m unittest");
+      assert.deepEqual(verify.access({}, pyDir), { kind: "shell", command: "python3 -m unittest" });
+    } finally {
+      await fs.rm(pyDir, { recursive: true, force: true });
+    }
   });
 });

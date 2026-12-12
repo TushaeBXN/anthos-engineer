@@ -111,6 +111,7 @@ function session(call: grpc.ServerDuplexStream<ClientMessage, Event>, options: S
   let agent: Agent | undefined;
   let busy = false;
   let closed = false;
+  let activeTurn: AbortController | null = null;
   const pending = new Map<string, (answer: Answer) => void>();
 
   const send = (event: Event) => {
@@ -154,10 +155,15 @@ function session(call: grpc.ServerDuplexStream<ClientMessage, Event>, options: S
       if (busy) return error("A turn is already running. Wait for TurnDone.");
       busy = true;
       const current = agent;
-      runTurn(msg.message?.text ?? "", current)
+      const controller = new AbortController();
+      activeTurn = controller;
+      runTurn(msg.message?.text ?? "", current, controller.signal)
         .then((text) => send({ turnDone: { text, status: statusLine(current.usage) } }))
         .catch((err: Error) => error(err.message))
-        .finally(() => (busy = false));
+        .finally(() => {
+          if (activeTurn === controller) activeTurn = null;
+          busy = false;
+        });
       return;
     }
 
@@ -175,6 +181,8 @@ function session(call: grpc.ServerDuplexStream<ClientMessage, Event>, options: S
   const close = () => {
     if (closed) return;
     closed = true;
+    activeTurn?.abort();
+    void (agent as { close?: () => Promise<void> } | undefined)?.close?.();
     // Nobody is left to answer, so every open question is a no.
     for (const resolve of pending.values()) resolve("no");
     pending.clear();

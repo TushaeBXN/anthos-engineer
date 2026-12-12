@@ -271,6 +271,63 @@ export function resolveModel(env: Record<string, string | undefined> = process.e
   };
 }
 
+/**
+ * Resolve a sub-agent's model, supporting overrides of model, provider, or both.
+ * When switching providers, parent-specific FORGE_MODEL / FORGE_BASE_URL / FORGE_CONTEXT
+ * env overrides are cleared so they don't leak onto the target provider.
+ */
+export function resolveChildModel(
+  parent: ModelInfo,
+  provider?: string,
+  model?: string,
+  env: Record<string, string | undefined> = process.env,
+  saved: ForgeRc = readRc(),
+): ModelInfo {
+  const targetProvider = provider?.toLowerCase();
+  if (!targetProvider || targetProvider === parent.provider) {
+    if (!model || model === parent.model) return parent;
+    const listed = MODELS[model];
+    return {
+      ...parent,
+      model,
+      contextWindow: listed?.contextWindow ?? detected.get(`${parent.provider}:${model}`) ?? parent.contextWindow,
+      price: parent.runs === "local" ? { input: 0, output: 0 } : listed?.price ?? parent.price,
+    };
+  }
+  const childEnv: Record<string, string | undefined> = {
+    ...env,
+    FORGE_PROVIDER: targetProvider,
+    FORGE_MODEL: model,
+    FORGE_BASE_URL: undefined,
+    FORGE_CONTEXT: undefined,
+    FORGE_PRICE_INPUT: undefined,
+    FORGE_PRICE_OUTPUT: undefined,
+  };
+  return resolveModel(childEnv, saved);
+}
+
+/**
+ * Parse a `/model` target string into optional provider and model:
+ *   "claude-sonnet-5-5"          -> { model: "claude-sonnet-5-5" }
+ *   "anthropic"                  -> { provider: "anthropic" }
+ *   "anthropic/claude-haiku-4-5" -> { provider: "anthropic", model: "claude-haiku-4-5" }
+ *   "openrouter/qwen/qwen3-coder"-> { provider: "openrouter", model: "qwen/qwen3-coder" }
+ */
+export function parseModelTarget(raw: string): { provider?: string; model?: string } {
+  const input = raw.trim();
+  const slash = input.indexOf("/");
+  if (slash > 0) {
+    const maybeProvider = input.slice(0, slash).toLowerCase();
+    const rest = input.slice(slash + 1).trim();
+    if (maybeProvider in PROVIDERS && rest) {
+      return { provider: maybeProvider, model: rest };
+    }
+  }
+  const lower = input.toLowerCase();
+  if (lower in PROVIDERS) return { provider: lower };
+  return { model: input };
+}
+
 function number(value: string | undefined): number | null {
   const n = Number(value);
   return value !== undefined && value !== "" && Number.isFinite(n) ? n : null;
