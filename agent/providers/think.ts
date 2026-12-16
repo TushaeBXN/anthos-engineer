@@ -14,7 +14,7 @@ const CLOSE = "</think>";
 
 /** Model names that usually think before answering. */
 export function looksLikeReasoningModel(model: string): boolean {
-  return /deepseek|qwq|qwen3|(^|[^a-z])r1([^0-9]|$)|think|reason/i.test(model);
+  return /deepseek|qwq|qwen3|anthos-v2|(^|[^a-z])r1([^0-9]|$)|think|reason/i.test(model);
 }
 
 export class ThinkFilter {

@@ -132,7 +132,8 @@ async function localModels(env: Record<string, string | undefined>): Promise<{ p
 
 /** How to start a local model server. */
 function startFix(provider: string): string {
-  return provider === "ollama" ? "Start Ollama: open the Ollama app, or run ollama serve"
+  return provider === "anthos" ? "Start Ollama with anthos-v2:latest: open the Ollama app, or run ollama serve"
+    : provider === "ollama" ? "Start Ollama: open the Ollama app, or run ollama serve"
     : provider === "lmstudio" ? "Open LM Studio and start its local server"
     : provider === "magnitude" ? "Start Magnitude: open the Magnitude app, or run magnitude serve"
     : provider === "fcc" ? "Start FCC: open Free Claude Code, or run fcc-server"
@@ -156,7 +157,7 @@ async function reachable(info: ModelInfo): Promise<Check> {
     const mine = info.runs === "local" || PROVIDERS[info.provider]?.onThisMachine;
     const has = ids.length > 0 ? ` It has: ${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}.` : " It has no models yet.";
     return mine
-      ? { name, state: "fail", detail: `${where} answered, but has no model named ${info.model}.${has}`, fix: info.provider === "ollama" ? `ollama pull ${info.model}  (or ollama list, then forge config set model <name>)` : info.provider === "magnitude" ? "Download the model in the Magnitude app, then forge config set model <id>, using an ID listed above" : info.provider === "fcc" ? "Add that model's provider in FCC's Admin UI, or forge config set model <id>, using an ID listed above" : "Load the model in the server, or forge config set model <name>" }
+      ? { name, state: "fail", detail: `${where} answered, but has no model named ${info.model}.${has}`, fix: info.provider === "anthos" ? `Create anthos-v2:latest in Ollama (ollama create anthos-v2 -f Modelfile.anthos_v2) or run ollama list, then forge config set model <name>` : info.provider === "ollama" ? `ollama pull ${info.model}  (or ollama list, then forge config set model <name>)` : info.provider === "magnitude" ? "Download the model in the Magnitude app, then forge config set model <id>, using an ID listed above" : info.provider === "fcc" ? "Add that model's provider in FCC's Admin UI, or forge config set model <id>, using an ID listed above" : "Load the model in the server, or forge config set model <name>" }
       : { name, state: "warn", detail: `${where} answered, but ${info.model} isn't in its model list; check the spelling` };
   } catch (err) {
     const status = (err as { status?: number }).status;
@@ -174,7 +175,7 @@ async function contextWindow(info: ModelInfo, env: Record<string, string | undef
   if (!window) return { name, state: "warn", detail: "unknown, so automatic compaction is off", fix: "forge config set context <tokens>" };
   const tokens = window.toLocaleString("en-US");
   if (window < SMALL_WINDOW) {
-    const fix = info.provider === "ollama"
+    const fix = info.provider === "ollama" || info.provider === "anthos"
       ? "Give the model more room: PARAMETER num_ctx 32768 in its Modelfile, or OLLAMA_CONTEXT_LENGTH=32768 before starting Ollama"
       : "Use a model with a larger window";
     return { name, state: "warn", detail: `${tokens} tokens; too small for Forge's tools and a few files`, fix };

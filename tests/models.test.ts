@@ -33,6 +33,19 @@ test("FORGE_MODEL still wins over everything", () => {
   assert.strictEqual(resolveModel({ FORGE_PROVIDER: "anthropic", FORGE_MODEL: "claude-sonnet-5-5" }, ollama).model, "claude-sonnet-5-5");
 });
 
+test("anthos provider defaults to local anthos-v2:latest on Ollama with no key", () => {
+  const info = resolveModel({ FORGE_PROVIDER: "anthos" }, {});
+  assert.strictEqual(info.provider, "anthos");
+  assert.strictEqual(info.model, "anthos-v2:latest");
+  assert.strictEqual(info.weights, "open");
+  assert.strictEqual(info.runs, "local");
+  assert.strictEqual(info.baseUrl, "http://localhost:11434/v1");
+  assert.strictEqual(info.keyEnv, null);
+  assert.deepEqual(info.price, { input: 0, output: 0 });
+  assert.deepEqual(parseModelTarget("anthos"), { provider: "anthos" });
+  assert.deepEqual(parseModelTarget("anthos/anthos-v2:latest"), { provider: "anthos", model: "anthos-v2:latest" });
+});
+
 test("parseModelTarget splits provider/model without breaking slashes inside model IDs", () => {
   assert.deepEqual(parseModelTarget("claude-sonnet-5-5"), { model: "claude-sonnet-5-5" });
   assert.deepEqual(parseModelTarget("anthropic"), { provider: "anthropic" });

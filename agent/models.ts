@@ -61,6 +61,7 @@ export const PROVIDERS: Record<string, ProviderInfo> = {
   together: { weights: "open", runs: "hosted", baseUrl: "https://api.together.xyz/v1", keyEnv: "TOGETHER_API_KEY", note: "Open models" },
   fireworks: { weights: "open", runs: "hosted", baseUrl: "https://api.fireworks.ai/inference/v1", keyEnv: "FIREWORKS_API_KEY", note: "Open models" },
   cerebras: { weights: "open", runs: "hosted", baseUrl: "https://api.cerebras.ai/v1", keyEnv: "CEREBRAS_API_KEY", note: "Fast open models" },
+  anthos: { weights: "open", runs: "local", defaultModel: "anthos-v2:latest", baseUrl: "http://localhost:11434/v1", note: "Anthos 1 (v3.5f) via local Ollama, free" },
   ollama: { weights: "open", runs: "local", defaultModel: "llama3.1", baseUrl: "http://localhost:11434/v1", note: "Local, free" },
   lmstudio: { weights: "open", runs: "local", baseUrl: "http://localhost:1234/v1", note: "Local, free" },
   // Magnitude (magnitude.dev) spreads large open models across GPU, RAM and SSD. Its key is needed only
@@ -162,7 +163,7 @@ export async function detectContextWindow(env: Record<string, string | undefined
   }
   if (info.contextWindow || !info.baseUrl) return info.contextWindow;
   if (info.provider === "magnitude" || info.provider === "fcc") return listedContext(info);
-  if (info.provider !== "ollama") return info.contextWindow;
+  if (info.provider !== "ollama" && info.provider !== "anthos") return info.contextWindow;
   try {
     const res = await fetch(`${info.baseUrl.replace(/\/v1\/?$/, "")}/api/show`, {
       method: "POST",

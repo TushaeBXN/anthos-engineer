@@ -18,7 +18,36 @@
 
 Requires Node.js 22+ and either [Ollama](https://ollama.com) (free, local) or an API key.
 
-### Local model — free, runs on your machine
+### Local model — Anthos 1 (free, runs on your machine)
+
+```bash
+# 1. Make sure Anthos 1 (`anthos-v2:latest`) is available in Ollama
+ollama list | grep anthos-v2
+```
+
+```bash
+# 2. Install Forge
+npm install -g forge-anthos-intelligence
+```
+
+Newer npm may warn that `protobufjs` "has install scripts not yet covered by allowScripts". Forge doesn't need that script; you can ignore the warning.
+
+```bash
+# 3. Point Forge at Anthos 1 (defaults to anthos-v2:latest on http://localhost:11434/v1)
+forge config set provider anthos
+```
+
+```bash
+# 4. In your project folder, choose how much Forge may do without asking (see Ready-made policies)
+forge policy use workspace-write
+```
+
+```bash
+# 5. Run it
+forge
+```
+
+### Other local Ollama models (e.g. DeepSeek)
 
 ```bash
 # 1. Pull the model once (~7.6 GB)
