@@ -85,23 +85,24 @@ forge policy use workspace-write
 forge
 ```
 
-### Anthropic (Claude)
+### Google Gemini
 
 ```bash
 npm install -g forge-anthos-intelligence
-forge config set provider anthropic
-export ANTHROPIC_API_KEY=sk-ant-...
+forge config set provider gemini
+forge config set model gemini-2.5-pro
+export GEMINI_API_KEY=...
 forge policy use workspace-write    # in your project folder
 forge
 ```
 
-To keep the key off the screen and out of your shell history, enter it this way instead of `export ANTHROPIC_API_KEY=...`: run the line below, paste the key (nothing shows), and press Enter. It lasts until you close that terminal.
+To keep the key off the screen and out of your shell history, enter it this way instead of `export GEMINI_API_KEY=...`: run the line below, paste the key (nothing shows), and press Enter. It lasts until you close that terminal.
 
 ```bash
-read -s ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+read -s GEMINI_API_KEY && export GEMINI_API_KEY
 ```
 
-To try Claude once without changing your saved provider, use `FORGE_PROVIDER=anthropic forge`. Forge then uses Claude's default model, not the model saved for your usual provider.
+To try Gemini once without changing your saved provider, use `FORGE_PROVIDER=gemini FORGE_MODEL=gemini-2.5-pro forge`.
 
 Any other provider works the same way: `forge providers` lists them all and the key each one needs.
 
