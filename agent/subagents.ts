@@ -39,6 +39,7 @@ export interface AgentType {
 
 const DEFAULT_STEPS = 30;
 const READ_ONLY = ["read", "glob", "grep", "find_dependents", "web_search", "web_fetch", "recall"];
+const VERIFY_ONLY = [...READ_ONLY, "bash", "verify"];
 
 export const BUILT_IN: AgentType[] = [
   {
@@ -55,6 +56,14 @@ export const BUILT_IN: AgentType[] = [
     tools: READ_ONLY,
     maxSteps: 20,
     instructions: "Only look; do not try to change anything. Give file paths and line numbers for what you found.",
+    source: "built-in",
+  },
+  {
+    name: "verifier",
+    description: "Independent verifier: inspects diffs and runs tests/verification commands to prove a change works. Cannot edit files.",
+    tools: VERIFY_ONLY,
+    maxSteps: 20,
+    instructions: "You are an independent verifier. You did not write this code and must not edit any files. Inspect the diff against the stated goal, run the verification chain (typecheck, tests, and any targeted proof commands), and end with an explicit PASS or FAIL verdict backed by concrete command output.",
     source: "built-in",
   },
 ];

@@ -119,8 +119,11 @@ describe("agent files", () => {
     fs.writeFileSync(path.join(cwd, ".forge/agents/reviewer.md"), "---\nname: reviewer\n---\n");
     fs.writeFileSync(path.join(cwd, ".forge/agents/explore.md"), "---\nname: explore\ndescription: Mine\n---\n");
     const types = loadAgentTypes(cwd);
-    assert.deepEqual(types.map((t) => t.name), ["general", "explore", "reviewer"]);
+    assert.deepEqual(types.map((t) => t.name), ["general", "explore", "verifier", "reviewer"]);
     assert.equal(types.find((t) => t.name === "explore")!.description, "Mine");
+    const verifier = types.find((t) => t.name === "verifier")!;
+    assert.ok(verifier.tools?.includes("verify") && verifier.tools?.includes("bash"));
+    assert.ok(!verifier.tools?.includes("write") && !verifier.tools?.includes("edit"));
   });
 });
 
